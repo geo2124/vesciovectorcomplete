@@ -32,13 +32,13 @@ jobs:
       
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci --legacy-peer-deps
+
+      - name: Production build check (and regenerate TanStack routeTree.gen.ts)
+        run: npm run build
 
       - name: TypeScript check
         run: npx tsc --noEmit
 
       - name: Run Vitest unit tests
         run: npx vitest run --passWithNoTests
-
-      - name: Production build check
-        run: npm run build

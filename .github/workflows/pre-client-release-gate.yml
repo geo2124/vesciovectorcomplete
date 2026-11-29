@@ -27,11 +27,11 @@ jobs:
       - name: Install dependencies (clean CI)
         run: npm ci --legacy-peer-deps
 
+      - name: Build production bundle (and regenerate TanStack routeTree.gen.ts)
+        run: npm run build
+
       - name: Run TypeScript strict typecheck
         run: npx tsc --noEmit
-
-      - name: Build production bundle
-        run: npm run build
 
       - name: Run Vitest unit & double-entry accounting invariants suite
         run: npx vitest run
