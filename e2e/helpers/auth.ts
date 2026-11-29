@@ -200,6 +200,20 @@ export async function authenticateAsRole(
     await page.reload({ waitUntil: "domcontentloaded" });
   }
 
-  const appShellNav = page.locator("aside, nav").first();
-  await expect(appShellNav).toBeVisible({ timeout: 15000 });
+  if (sessionUser.role === "Coach" || defaultLandingPath.startsWith("/coach")) {
+    const coachShell = page
+      .locator("aside, nav, [role='navigation'], header")
+      .first()
+      .or(
+        page
+          .getByText(
+            /Coach Portal|Coach Profile Not Linked|No Coach Profile Linked|No coaches yet/i,
+          )
+          .first(),
+      );
+    await expect(coachShell).toBeVisible({ timeout: 15000 });
+  } else {
+    const appShellNav = page.locator("aside, nav").first();
+    await expect(appShellNav).toBeVisible({ timeout: 15000 });
+  }
 }

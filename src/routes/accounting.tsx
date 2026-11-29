@@ -1577,6 +1577,20 @@ function AccountingPage() {
       title="Accounting"
       action={
         <div className="flex flex-wrap items-center gap-2">
+          {canWriteAccounting && (
+            <Button
+              variant="outline"
+              size="md"
+              onClick={() => {
+                setEditing(null);
+                setForm({ ...blank, branch: isBranchScoped ? userBranch : "" });
+                setOpen(true);
+              }}
+              className="shrink-0 font-semibold"
+            >
+              + New entry
+            </Button>
+          )}
           <Button
             variant="primary"
             size="md"

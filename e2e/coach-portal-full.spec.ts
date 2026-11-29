@@ -270,7 +270,7 @@ test.describe("Coach Portal Comprehensive E2E Suite (/coach)", () => {
       page.getByRole("button", { name: /Open Attendance Turnstile/i }).first(),
     ).toBeVisible({ timeout: 15000 });
     await page
-      .getByRole("button", { name: /Close modal/i })
+      .getByRole("button", { name: /^Close( modal)?$/i })
       .first()
       .click();
 
@@ -459,7 +459,12 @@ test.describe("Coach Portal Comprehensive E2E Suite (/coach)", () => {
       .first()
       .click();
 
-    await expect(page.getByText("[E2E TEST] Evening Shooting Practice").first()).toBeVisible({
+    await expect(
+      page
+        .locator("*:not(option)", { hasText: "[E2E TEST] Evening Shooting Practice" })
+        .filter({ visible: true })
+        .first(),
+    ).toBeVisible({
       timeout: 15000,
     });
 

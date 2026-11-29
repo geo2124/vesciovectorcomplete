@@ -369,6 +369,13 @@ export function AppShell({
       const modKey = routeModuleMap[matchedPrefix];
       if (!modKey) return true;
       const perm = activeRoleDefinition.permissions[modKey];
+      if (!perm && modKey === "crm") {
+        return (
+          currentUser?.role === "Super Admin" ||
+          currentUser?.role === "Academy Manager" ||
+          currentUser?.role === "Branch Manager"
+        );
+      }
       return perm ? perm.read !== false : true;
     },
     [activeRoleDefinition, isOwnerGeogo, currentUser?.role],
@@ -662,15 +669,21 @@ export function AppShell({
     // Coach defaults to /coach: automatically route logged-in Coaches from / or admin routes straight to /coach
     if (isCoachOnlyRole(currentUser?.role || passwordUser?.role)) {
       if (pathname === "/coach") return;
-      if (pathname === "/") {
+      if (
+        pathname === "/" ||
+        pathname === "/crm" ||
+        pathname === "/accounting" ||
+        pathname === "/branches" ||
+        pathname === "/users" ||
+        pathname === "/settings" ||
+        pathname === "/sessions" ||
+        pathname === "/calendar" ||
+        pathname === "/technical"
+      ) {
         navigate({ to: "/coach", replace: true });
         return;
       }
-      const coachExtraAllowed =
-        pathname !== "/sessions" &&
-        pathname !== "/calendar" &&
-        pathname !== "/technical" &&
-        hasModuleReadPermission(pathname);
+      const coachExtraAllowed = hasModuleReadPermission(pathname);
       if (!coachExtraAllowed) {
         navigate({ to: "/coach", replace: true });
       }

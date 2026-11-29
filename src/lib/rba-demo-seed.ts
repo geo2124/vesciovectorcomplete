@@ -1,6 +1,6 @@
 import { collection, doc, getDocs, writeBatch, deleteDoc, setDoc } from "firebase/firestore";
 import { db as firestore, auth } from "./firebase";
-import { ensureRbaDemoAnonymousAuth } from "./auth";
+import { ensureRbaDemoAnonymousAuth, isE2EBypassEnabled } from "./auth";
 import {
   DEFAULT_POS_CATALOG,
   defaultRoleDefinitions,
@@ -2032,8 +2032,15 @@ export async function seedRbaDemoData(
     dataset.users.length;
 
   // Persist to Firestore /tenants/rba-demo/... in chunks of 400 when Firestore connection is available
-  await ensureRbaDemoAnonymousAuth().catch(() => null);
-  if (firestore && auth?.currentUser) {
+  if (!isE2EBypassEnabled() && import.meta.env.VITE_E2E_BYPASS_AUTH !== "true") {
+    await ensureRbaDemoAnonymousAuth().catch(() => null);
+  }
+  if (
+    firestore &&
+    auth?.currentUser &&
+    !isE2EBypassEnabled() &&
+    import.meta.env.VITE_E2E_BYPASS_AUTH !== "true"
+  ) {
     try {
       onProgress?.("Syncing RBA demo dataset to Firestore /tenants/rba-demo…");
       const ops: Array<{ col: string; id: string; data: Record<string, unknown> }> = [];
@@ -2124,8 +2131,15 @@ export async function wipeRbaDemoData(
   let deletedCount = 0;
 
   // 1. Wipe all Firestore collections under /tenants/rba-demo/{collection} (including workshops) in chunks of 400
-  await ensureRbaDemoAnonymousAuth().catch(() => null);
-  if (firestore && auth?.currentUser) {
+  if (!isE2EBypassEnabled() && import.meta.env.VITE_E2E_BYPASS_AUTH !== "true") {
+    await ensureRbaDemoAnonymousAuth().catch(() => null);
+  }
+  if (
+    firestore &&
+    auth?.currentUser &&
+    !isE2EBypassEnabled() &&
+    import.meta.env.VITE_E2E_BYPASS_AUTH !== "true"
+  ) {
     const allCols = Array.from(
       new Set([...RBA_FIRESTORE_COLLECTIONS, "workshops" as const, "attendance" as const]),
     );

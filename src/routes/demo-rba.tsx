@@ -14,7 +14,7 @@ import {
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
-import { ensureRbaDemoAnonymousAuth } from "@/lib/auth";
+import { ensureRbaDemoAnonymousAuth, isE2EBypassEnabled } from "@/lib/auth";
 import { setRbaDemoLocked, setTenantSlug } from "@/lib/utils";
 import { useDB } from "@/lib/data-store";
 import {
@@ -28,11 +28,28 @@ import {
   type RbaDemoRoleKey,
 } from "@/lib/rba-demo-seed";
 
+function applyImmediateRbaDemoLock(): void {
+  if (typeof window === "undefined") return;
+  setRbaDemoLocked(true);
+  setTenantSlug(RBA_DEMO_TENANT_ID);
+  try {
+    window.sessionStorage.setItem("vv_rba_demo_locked", "true");
+    window.localStorage.setItem("vv_current_tenant", RBA_DEMO_TENANT_ID);
+    window.localStorage.setItem("vv_rba_demo_active", "true");
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const Route = createFileRoute("/demo-rba")({
+  beforeLoad: () => {
+    applyImmediateRbaDemoLock();
+  },
   component: RbaDemoLauncherPage,
 });
 
 function RbaDemoLauncherPage() {
+  applyImmediateRbaDemoLock();
   const navigate = useNavigate();
   const { db } = useDB();
 
@@ -44,28 +61,24 @@ function RbaDemoLauncherPage() {
 
   // Switch active tenant context to rba-demo on mount, lock demo jail, authenticate anonymously, and auto-seed on first visit
   useEffect(() => {
-    setRbaDemoLocked(true);
-    setTenantSlug(RBA_DEMO_TENANT_ID);
-    void ensureRbaDemoAnonymousAuth();
+    applyImmediateRbaDemoLock();
+    if (import.meta.env.VITE_E2E_BYPASS_AUTH !== "true" && !isE2EBypassEnabled()) {
+      void ensureRbaDemoAnonymousAuth().catch((err) => {
+        console.warn("RBA Demo anonymous auth fallback:", err);
+      });
+    }
     if (typeof window !== "undefined") {
-      window.localStorage.setItem("vv_rba_demo_active", "true");
       window.dispatchEvent(
         new CustomEvent("vv:rba-demo-tenant-change", { detail: { tenantId: RBA_DEMO_TENANT_ID } }),
       );
 
       const alreadyInitialized = window.localStorage.getItem("vv_rba_demo_initialized");
       if (!alreadyInitialized) {
-        setBusyAction("seed");
-        setProgressText("Initializing RBA Demo Sandbox dataset...");
-        seedRbaDemoData(RBA_DEMO_TENANT_ID, (msg: string) => setProgressText(msg))
+        void seedRbaDemoData(RBA_DEMO_TENANT_ID)
           .then(() => {
             setIsBlankSlate(false);
           })
-          .catch(() => {})
-          .finally(() => {
-            setBusyAction(null);
-            setProgressText("");
-          });
+          .catch(() => {});
       }
     }
   }, []);
@@ -76,9 +89,15 @@ function RbaDemoLauncherPage() {
 
     setBusyAction("enter");
     try {
-      setRbaDemoLocked(true);
-      setTenantSlug(RBA_DEMO_TENANT_ID);
-      await ensureRbaDemoAnonymousAuth();
+      applyImmediateRbaDemoLock();
+
+      if (import.meta.env.VITE_E2E_BYPASS_AUTH !== "true" && !isE2EBypassEnabled()) {
+        try {
+          await ensureRbaDemoAnonymousAuth();
+        } catch (err) {
+          console.warn("RBA Demo anonymous auth notice (continuing with demo session):", err);
+        }
+      }
 
       // Auto-seed if never initialized and not explicitly wiped to blank slate
       const initialized =
@@ -99,7 +118,7 @@ function RbaDemoLauncherPage() {
       toast.success(`Entered RBA Sandbox as ${roleMeta.title}`, {
         description: `Tenant: ${RBA_DEMO_TENANT_ID} · Branch Scope: ${branchForRole}`,
       });
-      navigate({ to: roleMeta.defaultRoute });
+      await navigate({ to: roleMeta.defaultRoute });
     } finally {
       setBusyAction(null);
       setProgressText("");

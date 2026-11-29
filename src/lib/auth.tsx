@@ -360,10 +360,15 @@ export async function ensureRbaDemoAnonymousAuth(): Promise<User | null> {
     setRbaDemoLocked(true);
     setTenantSlug("rba-demo");
     try {
+      window.sessionStorage.setItem("vv_rba_demo_locked", "true");
+      window.localStorage.setItem("vv_current_tenant", "rba-demo");
       window.localStorage.setItem("vv_rba_demo_active", "true");
     } catch {
       // ignore
     }
+  }
+  if (import.meta.env.VITE_E2E_BYPASS_AUTH === "true" || isE2EBypassEnabled()) {
+    return null;
   }
   if (!auth) return null;
   if (auth.currentUser) {
@@ -372,15 +377,20 @@ export async function ensureRbaDemoAnonymousAuth(): Promise<User | null> {
   if (pendingAnonymousAuthPromise) {
     return pendingAnonymousAuthPromise;
   }
-  pendingAnonymousAuthPromise = signInAnonymously(auth)
-    .then((cred) => cred.user)
-    .catch((err) => {
+  pendingAnonymousAuthPromise = (async () => {
+    try {
+      const result = await Promise.race([
+        signInAnonymously(auth).then((cred) => cred.user),
+        new Promise<User | null>((resolve) => setTimeout(() => resolve(auth.currentUser), 2000)),
+      ]);
+      return result;
+    } catch (err) {
       console.warn("RBA Demo silent anonymous auth notice:", err);
       return auth.currentUser;
-    })
-    .finally(() => {
+    } finally {
       pendingAnonymousAuthPromise = null;
-    });
+    }
+  })();
   return pendingAnonymousAuthPromise;
 }
 

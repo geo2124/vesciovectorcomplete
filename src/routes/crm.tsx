@@ -1,5 +1,5 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
 import { AppShell } from "@/components/app-shell";
 import { Field, Modal, money } from "@/components/kit";
 import {
@@ -194,8 +194,17 @@ function CrmPipelinePage() {
     convertCrmLeadToPlayer,
     runCrmAutoChurnCheck,
   } = useDB();
-  const { user, passwordUser } = useAuth();
+  const { user, passwordUser, loading: authLoading } = useAuth();
+  const navigate = useNavigate();
   const currentAuthor = user?.email || passwordUser?.email || "Academy Admin";
+
+  useEffect(() => {
+    if (authLoading) return;
+    const role = (passwordUser?.role || "").trim().toLowerCase();
+    if (role === "coach") {
+      navigate({ to: "/coach", replace: true });
+    }
+  }, [authLoading, passwordUser?.role, navigate]);
 
   const [viewMode, setViewMode] = useState<"kanban" | "list">("kanban");
   const [searchQuery, setSearchQuery] = useState("");

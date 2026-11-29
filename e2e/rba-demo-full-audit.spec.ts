@@ -84,12 +84,9 @@ test.describe("RBA Standalone Demo Sandbox (/demo-rba) — Full Pre-Client Audit
 
     // 1. Enter as Branch Manager -> /branches
     await page.getByTestId("rba-enter-role-branch_manager").click();
-    await expect(
-      page
-        .locator("header h1")
-        .filter({ hasText: /My Branch|Branches/i })
-        .first(),
-    ).toBeVisible({ timeout: 15000 });
+    await expect(page.locator("header h1").first()).toContainText(/My Branch|Branches/i, {
+      timeout: 15000,
+    });
 
     // Switch role via RBA Demo Control Bar to Accountant -> /accounting
     const roleSelect = page.getByTestId("rba-demo-role-select");
