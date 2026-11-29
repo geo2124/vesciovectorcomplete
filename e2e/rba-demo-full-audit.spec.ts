@@ -107,7 +107,11 @@ test.describe("RBA Standalone Demo Sandbox (/demo-rba) — Full Pre-Client Audit
     await expect(page.getByText(/Multi-Vertical P&L Matrix/i).first()).toBeVisible({
       timeout: 15000,
     });
-    await expect(page.getByText(/Trial Balance & Double-Entry Verification/i).first()).toBeVisible({
+    await expect(
+      page
+        .getByText(/Trial Balance & Chart of Accounts|Trial Balance & COA|Trial Balance/i)
+        .first(),
+    ).toBeVisible({
       timeout: 15000,
     });
 

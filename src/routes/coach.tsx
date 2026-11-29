@@ -374,7 +374,7 @@ function CoachPortal() {
   }, [myGames, coachAssignedTeamNames]);
 
   // System Locked Guard: Visitors who are not signed in cannot access Coach Portal
-  if (!user && !passwordUser) {
+  if (!user && !passwordUser && !currentUser) {
     return (
       <AppShell crumb="CONTROL / COACH PORTAL" title="Coach Portal">
         <div />

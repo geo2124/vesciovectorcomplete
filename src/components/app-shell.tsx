@@ -218,7 +218,7 @@ export function AppShell({
   ).toLowerCase();
   const isOwnerGeogo = !demoLocked && isMasterOwner(authUser?.email || currentUser?.email);
   const isAuthenticatedSession = Boolean(
-    passwordUser || (user && (!user.isAnonymous || demoLocked)),
+    passwordUser || (demoLocked && currentUser) || (user && (!user.isAnonymous || demoLocked)),
   );
   const [sidebarPinned, setSidebarPinned] = useState(false);
   const [sidebarHovered, setSidebarHovered] = useState(false);
@@ -629,7 +629,7 @@ export function AppShell({
         pathname === "/register" ||
         pathname === "/admin" ||
         pathname === "/setup" ||
-        !passwordUser
+        (!passwordUser && !currentUser)
       ) {
         if (pathname !== "/demo-rba") {
           navigate({ to: "/demo-rba", replace: true });

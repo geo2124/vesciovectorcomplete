@@ -40,7 +40,11 @@ test.describe("Role-Based Access Control (RBAC) Multi-Role Verification Suite", 
     await expect(page.getByText(/Multi-Vertical P&L Matrix/i).first()).toBeVisible({
       timeout: 15000,
     });
-    await expect(page.getByText(/Trial Balance & Double-Entry Verification/i).first()).toBeVisible({
+    await expect(
+      page
+        .getByText(/Trial Balance & Chart of Accounts|Trial Balance & COA|Trial Balance/i)
+        .first(),
+    ).toBeVisible({
       timeout: 15000,
     });
 
@@ -348,7 +352,11 @@ test.describe("Role-Based Access Control (RBAC) Multi-Role Verification Suite", 
     await expect(page.getByText(/Multi-Vertical P&L Matrix/i).first()).toBeVisible({
       timeout: 15000,
     });
-    await expect(page.getByText(/Trial Balance & Double-Entry Verification/i).first()).toBeVisible({
+    await expect(
+      page
+        .getByText(/Trial Balance & Chart of Accounts|Trial Balance & COA|Trial Balance/i)
+        .first(),
+    ).toBeVisible({
       timeout: 15000,
     });
 

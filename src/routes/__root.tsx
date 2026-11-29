@@ -214,6 +214,12 @@ function RootShell({ children }: { children: ReactNode }) {
                   }
                 }
 
+                if (window.location && window.location.pathname && window.location.pathname.indexOf("/demo-rba") === 0) {
+                  window.sessionStorage.setItem("vv_rba_demo_locked", "true");
+                  window.localStorage.setItem("vv_current_tenant", "rba-demo");
+                  window.localStorage.setItem("vv_rba_demo_active", "true");
+                }
+
                 var stored = window.localStorage.getItem("vv-theme");
                 var isLight = stored === "light";
                 if (isLight) {

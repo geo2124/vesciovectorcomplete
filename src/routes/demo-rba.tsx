@@ -53,6 +53,7 @@ function RbaDemoLauncherPage() {
   const navigate = useNavigate();
   const { db } = useDB();
 
+  const [isClientHydrated, setIsClientHydrated] = useState<boolean>(false);
   const [selectedBranch, setSelectedBranch] = useState<string>("RBA Main Campus");
   const [busyAction, setBusyAction] = useState<null | "seed" | "reset" | "wipe" | "enter">(null);
   const [progressText, setProgressText] = useState<string>("");
@@ -81,48 +82,34 @@ function RbaDemoLauncherPage() {
           .catch(() => {});
       }
     }
+    setIsClientHydrated(true);
   }, []);
 
-  const handleEnterRole = async (roleKey: RbaDemoRoleKey) => {
+  const handleEnterRole = (roleKey: RbaDemoRoleKey) => {
     const roleMeta = RBA_DEMO_ROLES.find((r) => r.key === roleKey);
     if (!roleMeta) return;
 
-    setBusyAction("enter");
-    try {
-      applyImmediateRbaDemoLock();
+    applyImmediateRbaDemoLock();
 
-      if (import.meta.env.VITE_E2E_BYPASS_AUTH !== "true" && !isE2EBypassEnabled()) {
-        try {
-          await ensureRbaDemoAnonymousAuth();
-        } catch (err) {
-          console.warn("RBA Demo anonymous auth notice (continuing with demo session):", err);
-        }
-      }
-
-      // Auto-seed if never initialized and not explicitly wiped to blank slate
-      const initialized =
-        typeof window !== "undefined"
-          ? window.localStorage.getItem("vv_rba_demo_initialized")
-          : "true";
-      if (!initialized && !isBlankSlate && db.players.length === 0 && db.branches.length === 0) {
-        setProgressText("Seeding RBA Demo dataset before entering...");
-        await seedRbaDemoData(RBA_DEMO_TENANT_ID, (msg: string) => setProgressText(msg));
-      }
-
-      const branchForRole =
-        roleMeta.role === "Branch Manager" || roleMeta.role === "Coach" || roleMeta.role === "Staff"
-          ? selectedBranch
-          : "All";
-
-      enterRbaDemoAsRole(roleKey, { branch: branchForRole });
-      toast.success(`Entered RBA Sandbox as ${roleMeta.title}`, {
-        description: `Tenant: ${RBA_DEMO_TENANT_ID} · Branch Scope: ${branchForRole}`,
+    if (import.meta.env.VITE_E2E_BYPASS_AUTH !== "true" && !isE2EBypassEnabled()) {
+      void ensureRbaDemoAnonymousAuth().catch((err) => {
+        console.warn("RBA Demo anonymous auth notice (continuing with demo session):", err);
       });
-      await navigate({ to: roleMeta.defaultRoute });
-    } finally {
-      setBusyAction(null);
-      setProgressText("");
     }
+
+    const branchForRole =
+      roleMeta.role === "Branch Manager" || roleMeta.role === "Coach" || roleMeta.role === "Staff"
+        ? selectedBranch
+        : "All";
+
+    enterRbaDemoAsRole(roleKey, {
+      branch: branchForRole,
+      autoSeedIfUninitialized: !isBlankSlate,
+    });
+    toast.success(`Entered RBA Sandbox as ${roleMeta.title}`, {
+      description: `Tenant: ${RBA_DEMO_TENANT_ID} · Branch Scope: ${branchForRole}`,
+    });
+    void navigate({ to: roleMeta.defaultRoute });
   };
 
   const handleSeedData = async () => {
@@ -187,7 +174,7 @@ function RbaDemoLauncherPage() {
 
   return (
     <div
-      data-testid="rba-demo-launcher-page"
+      data-testid={isClientHydrated ? "rba-demo-launcher-page" : "rba-demo-launcher-hydrating"}
       className="min-h-screen bg-[#090A0F] text-zinc-100 selection:bg-orange-500 selection:text-white"
     >
       {/* Top Diagnostic Header Bar */}

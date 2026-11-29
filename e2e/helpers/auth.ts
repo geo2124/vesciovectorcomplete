@@ -203,14 +203,12 @@ export async function authenticateAsRole(
   if (sessionUser.role === "Coach" || defaultLandingPath.startsWith("/coach")) {
     const coachShell = page
       .locator("aside, nav, [role='navigation'], header")
-      .first()
       .or(
-        page
-          .getByText(
-            /Coach Portal|Coach Profile Not Linked|No Coach Profile Linked|No coaches yet/i,
-          )
-          .first(),
-      );
+        page.getByText(
+          /Coach Portal|Coach Profile Not Linked|No Coach Profile Linked|No coaches yet/i,
+        ),
+      )
+      .first();
     await expect(coachShell).toBeVisible({ timeout: 15000 });
   } else {
     const appShellNav = page.locator("aside, nav").first();
