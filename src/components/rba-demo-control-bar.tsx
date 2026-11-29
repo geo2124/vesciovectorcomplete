@@ -14,7 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { getTenantSlug } from "@/lib/utils";
+import { getTenantSlug, isRbaDemoLocked } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { useDB } from "@/lib/data-store";
 import {
@@ -32,18 +32,22 @@ import {
 export function RbaDemoControlBar() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { passwordUser } = useAuth();
+  const { passwordUser, isDemoLocked } = useAuth();
   const { db } = useDB();
 
-  const [tenantId, setTenantId] = useState<string>(() => getTenantSlug());
+  const [mounted, setMounted] = useState(false);
+  const [tenantId, setTenantId] = useState<string>("donbosco");
+  const [demoLocked, setDemoLocked] = useState<boolean>(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [busyAction, setBusyAction] = useState<null | "seed" | "reset" | "wipe">(null);
   const [progressText, setProgressText] = useState<string>("");
   const [confirmAction, setConfirmAction] = useState<null | "reset" | "wipe">(null);
 
   useEffect(() => {
+    setMounted(true);
     const syncTenant = () => {
       setTenantId(getTenantSlug());
+      setDemoLocked(isDemoLocked || isRbaDemoLocked());
     };
     syncTenant();
     window.addEventListener("vv:rba-demo-tenant-change", syncTenant);
@@ -54,9 +58,9 @@ export function RbaDemoControlBar() {
       window.removeEventListener("vv:rba-demo-auth-change", syncTenant);
       window.removeEventListener("storage", syncTenant);
     };
-  }, [location.pathname]);
+  }, [location.pathname, isDemoLocked]);
 
-  if (tenantId !== RBA_DEMO_TENANT_ID) {
+  if (!mounted || tenantId !== RBA_DEMO_TENANT_ID) {
     return null;
   }
 
@@ -162,6 +166,10 @@ export function RbaDemoControlBar() {
   };
 
   const handleExitDemo = () => {
+    if (demoLocked) {
+      navigate({ to: "/demo-rba" });
+      return;
+    }
     exitRbaDemoToDefaultTenant("donbosco");
     toast.info("Exited RBA Demo Sandbox");
     navigate({ to: "/" });
@@ -181,7 +189,12 @@ export function RbaDemoControlBar() {
             className="flex items-center gap-2 border border-orange-500/50 bg-zinc-950/95 px-3.5 py-2 text-xs font-semibold text-white shadow-2xl backdrop-blur-md transition-colors hover:border-orange-400 hover:bg-zinc-900"
           >
             <FlaskConical className="h-3.5 w-3.5 text-orange-400" />
-            <span className="font-mono uppercase tracking-wider text-orange-400">RBA Sandbox</span>
+            <span
+              data-testid="rba-interactive-demo-badge"
+              className="font-mono uppercase tracking-wider text-orange-400"
+            >
+              RBA Interactive Demo Mode
+            </span>
             <span className="text-zinc-300">· {activeRoleMeta.title}</span>
             <ChevronUp className="h-3.5 w-3.5 text-zinc-400" />
           </button>
@@ -193,15 +206,18 @@ export function RbaDemoControlBar() {
                   <FlaskConical className="h-3.5 w-3.5" />
                 </span>
                 <div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-orange-400">
-                      RBA DEMO SANDBOX
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      data-testid="rba-interactive-demo-badge"
+                      className="border border-orange-500/40 bg-orange-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-orange-300"
+                    >
+                      RBA Interactive Demo Mode · {activeRoleMeta.title}
                     </span>
                     <span className="border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
                       tenant: rba-demo
                     </span>
                   </div>
-                  <p className="text-[11px] text-zinc-400">
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
                     {db.players.length} Players · {db.sessions.length} Sessions · {db.ledger.length}{" "}
                     Ledger Entries
                   </p>
@@ -220,16 +236,18 @@ export function RbaDemoControlBar() {
                     Launcher
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={handleExitDemo}
-                  data-testid="rba-demo-exit-btn"
-                  title="Exit RBA Demo Sandbox"
-                  className="inline-flex items-center gap-1 border border-zinc-800 bg-zinc-900/70 px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
-                >
-                  <LogOut className="h-3 w-3" />
-                  Exit
-                </button>
+                {!demoLocked && (
+                  <button
+                    type="button"
+                    onClick={handleExitDemo}
+                    data-testid="rba-demo-exit-btn"
+                    title="Exit RBA Demo Sandbox"
+                    className="inline-flex items-center gap-1 border border-zinc-800 bg-zinc-900/70 px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+                  >
+                    <LogOut className="h-3 w-3" />
+                    Exit
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setIsCollapsed(true)}

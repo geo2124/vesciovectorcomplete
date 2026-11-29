@@ -6,6 +6,32 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export const DEFAULT_TENANT_SLUG = "donbosco";
+export const RBA_DEMO_TENANT_SLUG = "rba-demo";
+export const RBA_DEMO_LOCKED_SESSION_KEY = "vv_rba_demo_locked";
+
+export function isRbaDemoLocked(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.sessionStorage.getItem(RBA_DEMO_LOCKED_SESSION_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function setRbaDemoLocked(locked: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (locked) {
+      window.sessionStorage.setItem(RBA_DEMO_LOCKED_SESSION_KEY, "true");
+      window.localStorage.setItem("vv_current_tenant", RBA_DEMO_TENANT_SLUG);
+      window.localStorage.setItem("activeTenantSlug", RBA_DEMO_TENANT_SLUG);
+    } else {
+      window.sessionStorage.removeItem(RBA_DEMO_LOCKED_SESSION_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function normalizeTenantSlug(raw?: string | null): string {
   if (!raw || typeof raw !== "string") return DEFAULT_TENANT_SLUG;
@@ -34,6 +60,17 @@ export function normalizeTenantSlug(raw?: string | null): string {
 
 export function getTenantSlug(): string {
   if (typeof window === "undefined") return DEFAULT_TENANT_SLUG;
+
+  // Strict Demo Jail lock: when session is locked to rba-demo, never allow switching out
+  if (isRbaDemoLocked()) {
+    try {
+      window.localStorage.setItem("vv_current_tenant", RBA_DEMO_TENANT_SLUG);
+      window.localStorage.setItem("activeTenantSlug", RBA_DEMO_TENANT_SLUG);
+    } catch {
+      // ignore
+    }
+    return RBA_DEMO_TENANT_SLUG;
+  }
 
   // 1. Explicit query parameter (?tenant=slug)
   try {
@@ -131,7 +168,7 @@ export function getTenantSlug(): string {
 export function setTenantSlug(slug: string): void {
   if (typeof window === "undefined" || !slug) return;
   try {
-    const normalized = normalizeTenantSlug(slug);
+    const normalized = isRbaDemoLocked() ? RBA_DEMO_TENANT_SLUG : normalizeTenantSlug(slug);
     window.localStorage.setItem("vv_current_tenant", normalized);
     window.localStorage.setItem("activeTenantSlug", normalized);
   } catch {

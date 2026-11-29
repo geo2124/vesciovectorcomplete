@@ -3441,12 +3441,24 @@ export function canUserViewStaffSalary(ctxOverride?: ActiveRoleAccessContext): b
   );
 }
 
+function isAuthorizedFirebaseUserForTenant(
+  u: { isAnonymous?: boolean } | null | undefined,
+  tenantId: string = getTenantSlug(),
+): boolean {
+  if (!u) return false;
+  if (!u.isAnonymous) return true;
+  return tenantId === "rba-demo";
+}
+
 async function ensureAuthForWrite(): Promise<boolean> {
-  if (auth?.currentUser && !auth.currentUser.isAnonymous) return true;
+  const activeTenant = getTenantSlug();
+  if (isAuthorizedFirebaseUserForTenant(auth?.currentUser, activeTenant)) return true;
   if (isE2EBypassEnabled()) return false;
   const waitedUser = await new Promise<{ isAnonymous?: boolean } | null>((resolve) => {
     if (!auth) return resolve(null);
-    if (auth.currentUser && !auth.currentUser.isAnonymous) return resolve(auth.currentUser);
+    if (isAuthorizedFirebaseUserForTenant(auth.currentUser, activeTenant)) {
+      return resolve(auth.currentUser);
+    }
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
@@ -3456,7 +3468,7 @@ async function ensureAuthForWrite(): Promise<boolean> {
       }
     }, 2500);
     const unsub = auth.onAuthStateChanged((u) => {
-      if (u && !u.isAnonymous && !settled) {
+      if (isAuthorizedFirebaseUserForTenant(u, activeTenant) && !settled) {
         settled = true;
         clearTimeout(timer);
         unsub();
@@ -3465,7 +3477,8 @@ async function ensureAuthForWrite(): Promise<boolean> {
     });
   });
   return Boolean(
-    (waitedUser && !waitedUser.isAnonymous) || (auth?.currentUser && !auth.currentUser.isAnonymous),
+    isAuthorizedFirebaseUserForTenant(waitedUser, activeTenant) ||
+    isAuthorizedFirebaseUserForTenant(auth?.currentUser, activeTenant),
   );
 }
 
@@ -3476,7 +3489,7 @@ async function ensureAuthForWrite(): Promise<boolean> {
  */
 export function ensureCollectionSubscribed(key: keyof DB, tenantId: string) {
   if (!tenantId) return;
-  if (!auth?.currentUser || auth.currentUser.isAnonymous) return;
+  if (!isAuthorizedFirebaseUserForTenant(auth?.currentUser, tenantId)) return;
 
   // Non-collection singletons: managed by dedicated eager listeners or root tenant doc
   if (key === "academy" || key === "appearance" || key === "lists" || key === "ageCategoryRules") {
@@ -3799,8 +3812,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const tenantId = getTenantSlug() || "donbosco";
   const authUid = user?.uid || auth?.currentUser?.uid || null;
+  const isAllowedAnon = tenantId === "rba-demo";
   const isAuthenticated =
-    !authLoading && Boolean(authUid && !user?.isAnonymous && (user || passwordUser));
+    !authLoading &&
+    Boolean(authUid && (!user?.isAnonymous || isAllowedAnon) && (user || passwordUser));
 
   const activeEmail = (user?.email || passwordUser?.email || auth?.currentUser?.email || "")
     .trim()
@@ -3828,8 +3843,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   if (
     typeof window !== "undefined" &&
     isAuthenticated &&
-    auth?.currentUser &&
-    !auth.currentUser.isAnonymous &&
+    isAuthorizedFirebaseUserForTenant(auth?.currentUser, tenantId) &&
     tenantId
   ) {
     for (const colKey of CORE_PRELOAD_COLLECTIONS) {
@@ -3926,8 +3940,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           const key = prop as keyof DB;
           if (
             isAuthenticated &&
-            auth?.currentUser &&
-            !auth.currentUser.isAnonymous &&
+            isAuthorizedFirebaseUserForTenant(auth?.currentUser, tenantId) &&
             tenantId &&
             canUserAccessCollection(key)
           ) {
@@ -3945,7 +3958,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    if (!isAuthenticated || !auth?.currentUser || auth.currentUser.isAnonymous) {
+    if (!isAuthenticated || !isAuthorizedFirebaseUserForTenant(auth?.currentUser, tenantId)) {
       setReady(true);
       return;
     }

@@ -8,10 +8,13 @@ import {
   Link,
   createRootRouteWithContext,
   useRouter,
+  useNavigate,
+  useRouterState,
   HeadContent,
   Scripts,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { isRbaDemoLocked } from "@/lib/utils";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -19,6 +22,18 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 initSentryMonitoring();
 
 function NotFoundComponent() {
+  const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const [demoLocked, setDemoLocked] = useState(false);
+
+  useEffect(() => {
+    const locked = isRbaDemoLocked();
+    setDemoLocked(locked);
+    if (locked) {
+      navigate({ to: "/demo-rba", replace: true });
+    }
+  }, [pathname, navigate]);
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
@@ -29,10 +44,10 @@ function NotFoundComponent() {
         </p>
         <div className="mt-6">
           <Link
-            to="/"
+            to={demoLocked ? "/demo-rba" : "/"}
             className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
-            Go home
+            {demoLocked ? "Return to RBA Demo Sandbox" : "Go home"}
           </Link>
         </div>
       </div>
@@ -230,6 +245,14 @@ import { RbaDemoControlBar } from "@/components/rba-demo-control-bar";
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+
+  useEffect(() => {
+    if (isRbaDemoLocked() && (pathname === "/login" || pathname === "/register")) {
+      navigate({ to: "/demo-rba", replace: true });
+    }
+  }, [pathname, navigate]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;

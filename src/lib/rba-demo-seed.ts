@@ -1,5 +1,6 @@
 import { collection, doc, getDocs, writeBatch, deleteDoc, setDoc } from "firebase/firestore";
 import { db as firestore, auth } from "./firebase";
+import { ensureRbaDemoAnonymousAuth } from "./auth";
 import {
   DEFAULT_POS_CATALOG,
   defaultRoleDefinitions,
@@ -9,7 +10,7 @@ import {
   type UserAccount,
 } from "./data-store";
 import { normalizeDoubleEntryLedger } from "./accounting-coa";
-import { getTenantSlug, setTenantSlug } from "./utils";
+import { getTenantSlug, isRbaDemoLocked, setRbaDemoLocked, setTenantSlug } from "./utils";
 
 export const RBA_DEMO_TENANT_ID = "rba-demo";
 
@@ -2031,7 +2032,8 @@ export async function seedRbaDemoData(
     dataset.users.length;
 
   // Persist to Firestore /tenants/rba-demo/... in chunks of 400 when Firestore connection is available
-  if (firestore && (!auth?.currentUser || !auth.currentUser.isAnonymous)) {
+  await ensureRbaDemoAnonymousAuth().catch(() => null);
+  if (firestore && auth?.currentUser) {
     try {
       onProgress?.("Syncing RBA demo dataset to Firestore /tenants/rba-demo…");
       const ops: Array<{ col: string; id: string; data: Record<string, unknown> }> = [];
@@ -2122,7 +2124,8 @@ export async function wipeRbaDemoData(
   let deletedCount = 0;
 
   // 1. Wipe all Firestore collections under /tenants/rba-demo/{collection} (including workshops) in chunks of 400
-  if (firestore && (!auth?.currentUser || !auth.currentUser.isAnonymous)) {
+  await ensureRbaDemoAnonymousAuth().catch(() => null);
+  if (firestore && auth?.currentUser) {
     const allCols = Array.from(
       new Set([...RBA_FIRESTORE_COLLECTIONS, "workshops" as const, "attendance" as const]),
     );
@@ -2276,12 +2279,15 @@ export function enterRbaDemoAsRole(
   };
 
   if (typeof window !== "undefined") {
+    setRbaDemoLocked(true);
     setTenantSlug(RBA_DEMO_TENANT_ID);
     window.localStorage.setItem("vv_rba_demo_active", "true");
     window.localStorage.setItem("vv_rba_demo_role_key", roleConfig.key);
     window.localStorage.setItem("vv_rba_demo_branch", effectiveBranch);
     window.localStorage.setItem("vv_auth_session_user", JSON.stringify(sessionUser));
     window.sessionStorage.setItem("vv_auth_session_user", JSON.stringify(sessionUser));
+
+    void ensureRbaDemoAnonymousAuth();
 
     const isInitialized = window.localStorage.getItem("vv_rba_demo_initialized") === "true";
     const isExplicitlyWiped = window.localStorage.getItem("vv_rba_demo_wiped") === "true";
@@ -2311,6 +2317,11 @@ export function enterRbaDemoAsRole(
 
 export function exitRbaDemoToDefaultTenant(defaultTenant = "donbosco"): void {
   if (typeof window === "undefined") return;
+  if (isRbaDemoLocked()) {
+    // Strictly block escaping the rba-demo jail when isDemoLocked is active
+    setTenantSlug(RBA_DEMO_TENANT_ID);
+    return;
+  }
   window.localStorage.removeItem("vv_rba_demo_active");
   window.localStorage.removeItem("vv_rba_demo_role_key");
   window.localStorage.removeItem("vv_rba_demo_branch");

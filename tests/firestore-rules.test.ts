@@ -357,4 +357,83 @@ describe("Firestore Security Rules Multi-Tenant & RBAC Verification", () => {
       ),
     );
   });
+
+  it("6. RBA Demo Anonymous Sandbox Isolation: allows Anonymous Auth user to read/write ONLY inside tenants/rba-demo/** and strictly blocks access to tenants/tenant-A/** or global collections", async () => {
+    const anonDb = testEnv
+      .authenticatedContext("uid-anon-rba-tester", {
+        firebase: { sign_in_provider: "anonymous" },
+      })
+      .firestore();
+
+    // Anonymous user CAN read and write root and all subcollections inside tenants/rba-demo/**
+    await assertSucceeds(
+      setDoc(doc(anonDb, "tenants", "rba-demo"), {
+        academy: { name: "RBA Basketball Academy", currency: "USD" },
+      }),
+    );
+    await assertSucceeds(getDoc(doc(anonDb, "tenants", "rba-demo")));
+
+    await assertSucceeds(
+      setDoc(doc(anonDb, "tenants", "rba-demo", "players", "rba-p-1"), {
+        id: "rba-p-1",
+        name: "Rami Haddad",
+        branch: "RBA Main Campus",
+        fee: 150,
+      }),
+    );
+    await assertSucceeds(getDoc(doc(anonDb, "tenants", "rba-demo", "players", "rba-p-1")));
+
+    await assertSucceeds(
+      setDoc(doc(anonDb, "tenants", "rba-demo", "ledger", "rba-led-1"), {
+        id: "rba-led-1",
+        account: "Player Tuition",
+        type: "Revenue",
+        amount: 150,
+      }),
+    );
+    await assertSucceeds(getDoc(doc(anonDb, "tenants", "rba-demo", "ledger", "rba-led-1")));
+
+    await assertSucceeds(
+      setDoc(
+        doc(anonDb, "tenants", "rba-demo", "workshops", "rba-ws-1"),
+        {
+          id: "rba-ws-1",
+          title: "RBA Technical Symposium: Modern European Ball-Screen Defense",
+          attendeeIds: ["rba-c-1"],
+        },
+        { merge: true },
+      ),
+    );
+    await assertSucceeds(getDoc(doc(anonDb, "tenants", "rba-demo", "workshops", "rba-ws-1")));
+
+    // Anonymous user CANNOT read or write any document in tenants/tenant-A/** or tenants/tenant-B/**
+    await assertFails(getDoc(doc(anonDb, "tenants", TENANT_A)));
+    await assertFails(getDoc(doc(anonDb, "tenants", TENANT_A, "players", "player-a1")));
+    await assertFails(getDoc(doc(anonDb, "tenants", TENANT_A, "ledger", "led-a1")));
+    await assertFails(getDoc(doc(anonDb, "tenants", TENANT_A, "branches", "branch-a1")));
+    await assertFails(getDoc(doc(anonDb, "tenants", TENANT_A, "users", "uid-admin-a")));
+
+    await assertFails(
+      setDoc(doc(anonDb, "tenants", TENANT_A, "players", "anon-escape-player"), {
+        name: "Blocked Cross-Tenant Write",
+      }),
+    );
+    await assertFails(
+      updateDoc(doc(anonDb, "tenants", TENANT_A, "players", "player-a1"), {
+        fee: 0,
+      }),
+    );
+    await assertFails(deleteDoc(doc(anonDb, "tenants", TENANT_A, "players", "player-a1")));
+
+    // Anonymous user CANNOT read or write global admin collections or academies/**
+    await assertFails(getDoc(doc(anonDb, "users", "uid-admin-a")));
+    await assertFails(
+      setDoc(doc(anonDb, "users", "uid-anon-rba-tester"), {
+        role: "Super Admin",
+      }),
+    );
+    await assertFails(getDoc(doc(anonDb, "platformClients", "client-1")));
+    await assertFails(getDoc(doc(anonDb, "master_console", "config")));
+    await assertFails(getDoc(doc(anonDb, "academies", TENANT_A)));
+  });
 });

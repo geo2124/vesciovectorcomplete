@@ -19,7 +19,7 @@ import {
 } from "@/lib/data-store";
 import { useAuth } from "@/lib/auth";
 import { uploadDocumentAttachment } from "@/lib/storage";
-import { getTenantSlug } from "@/lib/utils";
+import { getTenantSlug, isRbaDemoLocked } from "@/lib/utils";
 import type { ResourceItem, Player, MatchOfficial, SessionItem, Workshop } from "@/lib/mock-data";
 import { toast } from "sonner";
 import {
@@ -201,9 +201,10 @@ function CoachPortal() {
   const [schedulePracticeOpen, setSchedulePracticeOpen] = useState(false);
 
   const handleCoachSignOut = async () => {
+    const lockedToDemo = isRbaDemoLocked();
     setActiveSessionId(null);
     await logOut();
-    navigate({ to: "/", replace: true });
+    navigate({ to: lockedToDemo ? "/demo-rba" : "/", replace: true });
   };
 
   // Auto-switch tab when clicking a Workshop/Curriculum/Payroll notification or URL query param

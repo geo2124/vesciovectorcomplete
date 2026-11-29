@@ -13,6 +13,7 @@ import {
 } from "@/lib/data-store";
 import type { RoleDefinition } from "@/lib/data-store";
 import { useSetup } from "@/lib/tenant-store";
+import { isRbaDemoLocked } from "@/lib/utils";
 import { NotificationCenter } from "@/components/notification-center";
 import {
   copyDiagnosticReportToClipboard,
@@ -196,8 +197,18 @@ export function AppShell({
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
   const currentUser = useTenantUser();
-  const { user, passwordUser, loading, signInWithGoogle, signInWithPassword, logOut } = useAuth();
+  const {
+    user,
+    passwordUser,
+    isDemoLocked,
+    loading,
+    signInWithGoogle,
+    signInWithPassword,
+    logOut,
+  } = useAuth();
   const authUser = user;
+  const [mounted, setMounted] = useState(() => hasClientMounted);
+  const demoLocked = mounted && (isDemoLocked || isRbaDemoLocked());
 
   const userEmail = (
     authUser?.email ||
@@ -205,10 +216,10 @@ export function AppShell({
     currentUser?.email ||
     ""
   ).toLowerCase();
-  const isOwnerGeogo = isMasterOwner(authUser?.email || currentUser?.email);
-  const isAuthenticatedSession = Boolean(passwordUser || (user && !user.isAnonymous));
-
-  const [mounted, setMounted] = useState(() => hasClientMounted);
+  const isOwnerGeogo = !demoLocked && isMasterOwner(authUser?.email || currentUser?.email);
+  const isAuthenticatedSession = Boolean(
+    passwordUser || (user && (!user.isAnonymous || demoLocked)),
+  );
   const [sidebarPinned, setSidebarPinned] = useState(false);
   const [sidebarHovered, setSidebarHovered] = useState(false);
   const [workspaceCollapsed, setWorkspaceCollapsed] = useState(false);
@@ -380,13 +391,15 @@ export function AppShell({
 
   const { setup } = useSetup();
   const visibleGroups = useMemo(() => {
-    // Client Console is strictly accessible to master owner geogo3@gmail.com only
+    // Client Console & Setup Wizard are strictly hidden in Demo Jail mode
     const platformItems: NavItem[] = [];
-    if (isMasterOwner(authUser?.email || currentUser?.email)) {
-      platformItems.push({ to: "/admin", label: "Client Console", meta: "ADMIN" });
-    }
-    if (!setup.done) {
-      platformItems.push({ to: "/setup", label: "Setup Wizard", meta: "TENANT" });
+    if (!demoLocked) {
+      if (isMasterOwner(authUser?.email || currentUser?.email)) {
+        platformItems.push({ to: "/admin", label: "Client Console", meta: "ADMIN" });
+      }
+      if (!setup.done) {
+        platformItems.push({ to: "/setup", label: "Setup Wizard", meta: "TENANT" });
+      }
     }
 
     const platformGroup: { title: string; items: NavItem[] } | null =
@@ -591,6 +604,7 @@ export function AppShell({
     currentUser?.role,
     setup.done,
     isOwnerGeogo,
+    demoLocked,
     activeRoleDefinition,
     hasModuleReadPermission,
     filterGroupsByCustomPermissions,
@@ -601,8 +615,30 @@ export function AppShell({
   useEffect(() => {
     if (loading) return;
 
+    // Strict Demo Jail isolation: redirect /login, /register, /admin, /setup, or unauthenticated states cleanly back to /demo-rba
+    if (demoLocked) {
+      if (
+        pathname === "/login" ||
+        pathname === "/register" ||
+        pathname === "/admin" ||
+        pathname === "/setup" ||
+        !passwordUser
+      ) {
+        if (pathname !== "/demo-rba") {
+          navigate({ to: "/demo-rba", replace: true });
+        }
+        return;
+      }
+    }
+
     // Unauthenticated users (including orphan anonymous sessions with no passwordUser) visiting any sub-route are routed to unified root login (/)
     if (!isAuthenticatedSession) {
+      if (demoLocked) {
+        if (pathname !== "/demo-rba") {
+          navigate({ to: "/demo-rba", replace: true });
+        }
+        return;
+      }
       if (pathname !== "/") {
         navigate({ to: "/", replace: true });
       }
@@ -614,9 +650,12 @@ export function AppShell({
       return;
     }
 
-    // Client Console is strictly restricted to geogo3@gmail.com
-    if (pathname === "/admin" && !isMasterOwner(authUser?.email || currentUser?.email)) {
-      navigate({ to: "/", replace: true });
+    // Client Console is strictly restricted to geogo3@gmail.com (and blocked in Demo Jail)
+    if (
+      pathname === "/admin" &&
+      (demoLocked || !isMasterOwner(authUser?.email || currentUser?.email))
+    ) {
+      navigate({ to: demoLocked ? "/demo-rba" : "/", replace: true });
       return;
     }
 
@@ -649,6 +688,7 @@ export function AppShell({
     user,
     passwordUser,
     isAuthenticatedSession,
+    demoLocked,
     currentUser?.role,
     currentUser?.email,
     authUser?.email,
@@ -661,9 +701,10 @@ export function AppShell({
   ]);
 
   const handleSignOut = React.useCallback(async () => {
+    const lockedToDemo = demoLocked || isRbaDemoLocked();
     await logOut();
-    navigate({ to: "/", replace: true });
-  }, [logOut, navigate]);
+    navigate({ to: lockedToDemo ? "/demo-rba" : "/", replace: true });
+  }, [demoLocked, logOut, navigate]);
 
   const [signInOpen, setSignInOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -776,8 +817,24 @@ export function AppShell({
     );
   }
 
-  // 2. System Signed Out & Locked state: Canonical Unified Root Login Screen on both Mobile & Desktop
-  if (!isAuthenticatedSession) {
+  // 2. System Signed Out & Locked state: In Demo Jail mode, redirect immediately back to /demo-rba (never render Vescio login screen)
+  if (!isAuthenticatedSession || (demoLocked && !passwordUser)) {
+    if (demoLocked) {
+      return (
+        <div className="min-h-screen bg-[#090A0F] text-zinc-100 flex flex-col items-center justify-center p-6 text-center">
+          <div className="font-mono text-xs tracking-widest text-orange-400 uppercase mb-2">
+            RBA INTERACTIVE DEMO MODE
+          </div>
+          <p className="text-sm text-zinc-300 mb-4">Returning to RBA Demo Sandbox Launcher...</p>
+          <Link
+            to="/demo-rba"
+            className="border border-orange-500/40 bg-orange-500/15 px-4 py-2 text-xs font-bold text-orange-300 hover:bg-orange-500 hover:text-white"
+          >
+            Open RBA Demo Sandbox
+          </Link>
+        </div>
+      );
+    }
     return (
       <div className="min-h-screen bg-ink-950 text-ink-100 flex flex-col justify-center items-center px-4 py-12 relative overflow-hidden">
         {/* Ambient basketball court backdrop glow */}

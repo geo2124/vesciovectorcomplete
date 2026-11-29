@@ -11,6 +11,7 @@ import {
   browserPopupRedirectResolver,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
+  signInAnonymously,
   signOut,
 } from "firebase/auth";
 import { initializeApp, getApps } from "firebase/app";
@@ -28,7 +29,7 @@ import { auth, db } from "./firebase";
 import firebaseConfig from "../../firebase-applet-config.json";
 import { seedUsers, type UserAccount } from "./auth-users";
 import { isProtectedSuperAdminEmail, type Coach } from "./mock-data";
-import { getTenantSlug } from "./utils";
+import { getTenantSlug, isRbaDemoLocked, setRbaDemoLocked, setTenantSlug } from "./utils";
 
 type AuthContextType = {
   user: User | null;
@@ -36,7 +37,10 @@ type AuthContextType = {
   role?: string;
   userRole?: string;
   userBranch?: string;
+  tenantId: string;
+  isDemoLocked: boolean;
   loading: boolean;
+  ensureRbaDemoAnonymousAuth: () => Promise<User | null>;
   signInWithGoogle: () => Promise<{
     success: boolean;
     user?: User;
@@ -335,12 +339,49 @@ function resolveStoredOrDefaultE2EUser(): UserAccount {
 export function isRbaDemoSandboxActive(): boolean {
   if (typeof window === "undefined") return false;
   try {
+    if (isRbaDemoLocked()) return true;
     return (
       getTenantSlug() === "rba-demo" && window.localStorage.getItem("vv_rba_demo_active") === "true"
     );
   } catch {
     return false;
   }
+}
+
+let pendingAnonymousAuthPromise: Promise<User | null> | null = null;
+
+/**
+ * Locks the current browser session to `tenantId: "rba-demo"` and `isDemoLocked: true` in `sessionStorage`,
+ * and silently calls Firebase `signInAnonymously(auth)` if not already authenticated so the RBA tester gets
+ * a real Firebase Auth session with zero login screen.
+ */
+export async function ensureRbaDemoAnonymousAuth(): Promise<User | null> {
+  if (typeof window !== "undefined") {
+    setRbaDemoLocked(true);
+    setTenantSlug("rba-demo");
+    try {
+      window.localStorage.setItem("vv_rba_demo_active", "true");
+    } catch {
+      // ignore
+    }
+  }
+  if (!auth) return null;
+  if (auth.currentUser) {
+    return auth.currentUser;
+  }
+  if (pendingAnonymousAuthPromise) {
+    return pendingAnonymousAuthPromise;
+  }
+  pendingAnonymousAuthPromise = signInAnonymously(auth)
+    .then((cred) => cred.user)
+    .catch((err) => {
+      console.warn("RBA Demo silent anonymous auth notice:", err);
+      return auth.currentUser;
+    })
+    .finally(() => {
+      pendingAnonymousAuthPromise = null;
+    });
+  return pendingAnonymousAuthPromise;
 }
 
 function resolveRbaDemoSessionUser(): UserAccount | null {
@@ -372,33 +413,38 @@ function resolveRbaDemoSessionUser(): UserAccount | null {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [passwordUser, setPasswordUser] = useState<UserAccount | null>(() => {
-    if (isRbaDemoSandboxActive()) {
-      return resolveRbaDemoSessionUser() || resolveStoredOrDefaultE2EUser();
-    }
-    return isE2EBypassEnabled() ? resolveStoredOrDefaultE2EUser() : null;
-  });
-  const [loading, setLoading] = useState<boolean>(
-    () => !(isE2EBypassEnabled() || isRbaDemoSandboxActive()),
-  );
+  const [isDemoLocked, setIsDemoLocked] = useState<boolean>(false);
+  const [passwordUser, setPasswordUser] = useState<UserAccount | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
 
   // Listen for instant role/branch switches from the RBA Demo Launcher & Control Bar
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (window.location.pathname.startsWith("/demo-rba") || isRbaDemoLocked()) {
+      setRbaDemoLocked(true);
+      setIsDemoLocked(true);
+      void ensureRbaDemoAnonymousAuth();
+    }
     const handleRbaAuthChange = () => {
+      setIsDemoLocked(isRbaDemoLocked());
       if (isRbaDemoSandboxActive()) {
         const demoUser = resolveRbaDemoSessionUser();
         if (demoUser) {
           setPasswordUser(demoUser);
           setLoading(false);
         }
+        void ensureRbaDemoAnonymousAuth();
       } else if (isE2EBypassEnabled()) {
         setPasswordUser(resolveStoredOrDefaultE2EUser());
         setLoading(false);
       }
     };
     window.addEventListener("vv:rba-demo-auth-change", handleRbaAuthChange);
-    return () => window.removeEventListener("vv:rba-demo-auth-change", handleRbaAuthChange);
+    window.addEventListener("vv:rba-demo-tenant-change", handleRbaAuthChange);
+    return () => {
+      window.removeEventListener("vv:rba-demo-auth-change", handleRbaAuthChange);
+      window.removeEventListener("vv:rba-demo-tenant-change", handleRbaAuthChange);
+    };
   }, []);
 
   // Security Hardening: Restore persisted session on client mount after hydration,
@@ -424,6 +470,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
+        if (isRbaDemoSandboxActive()) {
+          const demoUser = resolveRbaDemoSessionUser() || resolveStoredOrDefaultE2EUser();
+          setPasswordUser(demoUser);
+          setLoading(false);
+          return;
+        }
+
+        if (isE2EBypassEnabled()) {
+          const e2eUser = resolveStoredOrDefaultE2EUser();
+          setPasswordUser(e2eUser);
+          setLoading(false);
+          return;
+        }
+
         // Restore verified session from localStorage or sessionStorage
         const sessionRaw =
           window.localStorage.getItem("vv_auth_session_user") ||
@@ -443,17 +503,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 parsed.name = "Georges Khoury";
               }
               setPasswordUser(parsed);
-              if (isRbaDemoSandboxActive()) {
-                setLoading(false);
-              }
             }
           } catch {
             // ignore
           }
-        } else if (isE2EBypassEnabled()) {
-          const e2eUser = resolveStoredOrDefaultE2EUser();
-          setPasswordUser(e2eUser);
-          setLoading(false);
         }
       } catch {
         // ignore
@@ -472,14 +525,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       const tenantId = getTenantSlug();
 
-      if (isRbaDemoSandboxActive()) {
+      if (isRbaDemoSandboxActive() || isRbaDemoLocked() || tenantId === "rba-demo") {
         const demoUser = resolveRbaDemoSessionUser();
+        if (!currentUser) {
+          void ensureRbaDemoAnonymousAuth();
+        } else {
+          setUser(currentUser);
+        }
         if (demoUser) {
           setPasswordUser(demoUser);
-          setUser(currentUser && !currentUser.isAnonymous ? currentUser : null);
-          setLoading(false);
-          return;
         }
+        setLoading(false);
+        return;
       }
 
       if (!currentUser) {
@@ -500,8 +557,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      if (currentUser.isAnonymous) {
-        // Anonymous Firebase Auth sessions are strictly rejected to prevent authorization bypasses.
+      if (currentUser.isAnonymous && tenantId !== "rba-demo" && !isRbaDemoLocked()) {
+        // Anonymous Firebase Auth sessions are strictly rejected for all non-demo tenants to prevent authorization bypasses.
         if (typeof window !== "undefined") {
           window.localStorage.removeItem("vv_auth_session_user");
           window.sessionStorage.removeItem("vv_auth_session_user");
@@ -1330,17 +1387,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const logOut = async () => {
+    const lockedToDemo = isRbaDemoLocked() || isRbaDemoSandboxActive();
     if (typeof window !== "undefined") {
       try {
         window.sessionStorage.removeItem("vv_auth_session_user");
         window.localStorage.removeItem("vv_auth_session_user");
         window.localStorage.removeItem("vescio_active_password_user");
         window.localStorage.removeItem("vv-password-user");
+        if (lockedToDemo) {
+          // Keep user strictly jailed inside rba-demo and redirect back to /demo-rba launcher
+          setRbaDemoLocked(true);
+          setTenantSlug("rba-demo");
+          setIsDemoLocked(true);
+        }
       } catch {
         // ignore
       }
     }
     setPasswordUser(null);
+    if (lockedToDemo) {
+      void ensureRbaDemoAnonymousAuth();
+      return;
+    }
     setUser(null);
     try {
       await signOut(auth);
@@ -1357,7 +1425,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         role: passwordUser?.role,
         userRole: passwordUser?.role,
         userBranch: passwordUser?.branch,
+        tenantId: isDemoLocked ? "rba-demo" : getTenantSlug(),
+        isDemoLocked,
         loading,
+        ensureRbaDemoAnonymousAuth,
         signInWithGoogle,
         signInWithGoogleToken,
         signInWithPassword,

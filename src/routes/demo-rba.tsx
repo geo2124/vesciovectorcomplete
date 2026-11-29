@@ -14,7 +14,8 @@ import {
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
-import { setTenantSlug } from "@/lib/utils";
+import { ensureRbaDemoAnonymousAuth } from "@/lib/auth";
+import { setRbaDemoLocked, setTenantSlug } from "@/lib/utils";
 import { useDB } from "@/lib/data-store";
 import {
   RBA_DEMO_BRANCHES,
@@ -41,9 +42,11 @@ function RbaDemoLauncherPage() {
   const [confirmAction, setConfirmAction] = useState<null | "reset" | "wipe">(null);
   const [isBlankSlate, setIsBlankSlate] = useState<boolean>(false);
 
-  // Switch active tenant context to rba-demo on mount and auto-seed on first visit
+  // Switch active tenant context to rba-demo on mount, lock demo jail, authenticate anonymously, and auto-seed on first visit
   useEffect(() => {
+    setRbaDemoLocked(true);
     setTenantSlug(RBA_DEMO_TENANT_ID);
+    void ensureRbaDemoAnonymousAuth();
     if (typeof window !== "undefined") {
       window.localStorage.setItem("vv_rba_demo_active", "true");
       window.dispatchEvent(
@@ -73,6 +76,10 @@ function RbaDemoLauncherPage() {
 
     setBusyAction("enter");
     try {
+      setRbaDemoLocked(true);
+      setTenantSlug(RBA_DEMO_TENANT_ID);
+      await ensureRbaDemoAnonymousAuth();
+
       // Auto-seed if never initialized and not explicitly wiped to blank slate
       const initialized =
         typeof window !== "undefined"
@@ -172,9 +179,15 @@ function RbaDemoLauncherPage() {
               <FlaskConical className="h-5 w-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-xs font-bold uppercase tracking-widest text-orange-400">
                   TENANT: {RBA_DEMO_TENANT_ID}
+                </span>
+                <span
+                  data-testid="rba-interactive-demo-badge"
+                  className="border border-orange-500/40 bg-orange-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-orange-300"
+                >
+                  RBA Interactive Demo Mode
                 </span>
                 <span className="border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-300">
                   ISOLATED SANDBOX

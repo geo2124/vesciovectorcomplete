@@ -1,0 +1,131 @@
+name: Pre-Client Release Gate (Full Audit)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 2 * * *"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck-build-unit:
+    name: "1. Typecheck, Production Build & Unit / Financial Invariants"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Install dependencies (clean CI)
+        run: npm ci
+
+      - name: Run TypeScript strict typecheck
+        run: npx tsc --noEmit
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Run Vitest unit & double-entry accounting invariants suite
+        run: npx vitest run
+
+  firestore-security-rules:
+    name: "2. Firestore Multi-Tenant, RBAC & RBA Demo Jail Rules Audit"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Setup Java 21 (Required for Firebase Firestore Emulator)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Install dependencies (clean CI)
+        run: npm ci
+
+      - name: Install Firebase CLI
+        run: npm install -g firebase-tools
+
+      - name: Execute Firestore Security Rules Emulator Suite
+        run: npm run test:rules
+
+  e2e-full-flows:
+    name: "3. Full Playwright E2E Suite (Core, RBAC, Coach Portal & RBA Demo Audit)"
+    needs: [typecheck-build-unit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI: "true"
+      VITE_E2E_BYPASS_AUTH: "true"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Install dependencies (clean CI)
+        run: npm ci
+
+      - name: Install Playwright Chromium & system dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Run complete Playwright E2E test suite
+        run: npx playwright test --trace=retain-on-failure
+
+      - name: Upload Playwright HTML Report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 14
+
+      - name: Upload Playwright Traces & Failure Screenshots
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-test-results
+          path: test-results/
+          retention-days: 14
+
+  release-verdict:
+    name: "4. Pre-Client Release Gate Verdict"
+    needs: [typecheck-build-unit, firestore-security-rules, e2e-full-flows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish Release Gate Step Summary
+        run: |
+          {
+            echo "## Pre-Client Release Gate — Full Audit Cleared"
+            echo ""
+            echo "All quality, financial integrity, security, and end-to-end verification gates passed:"
+            echo ""
+            echo "| Gate | Scope | Status |"
+            echo "| :--- | :--- | :--- |"
+            echo "| **1. Typecheck, Build & Unit** | \`tsc --noEmit\`, \`npm run build\`, \`vitest run\` (including \`accounting-invariants.test.ts\`) | **PASSED** |"
+            echo "| **2. Firestore Security Rules** | Multi-tenant isolation, RBAC privilege blocks & \`rba-demo\` anonymous jail boundaries (\`npm run test:rules\`) | **PASSED** |"
+            echo "| **3. Full Playwright E2E Flows** | Core ERP, Full RBAC Matrix, Coach Portal & Standalone \`/demo-rba\` Desktop/Mobile Audit | **PASSED** |"
+            echo ""
+            echo "### Verdict: **CLEARED FOR RBA STAGING DEMO HANDOFF**"
+          } >> "$GITHUB_STEP_SUMMARY"
