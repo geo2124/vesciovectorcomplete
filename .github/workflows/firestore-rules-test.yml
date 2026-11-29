@@ -37,7 +37,7 @@ jobs:
           java-version: "21"
 
       - name: Install project dependencies
-        run: npm install
+        run: npm ci --legacy-peer-deps
 
       - name: Install Firebase CLI
         run: npm install -g firebase-tools
