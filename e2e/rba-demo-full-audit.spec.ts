@@ -125,8 +125,8 @@ test.describe("RBA Standalone Demo Sandbox (/demo-rba) — Full Pre-Client Audit
     await expect(launchCourtsBtn).toBeVisible({ timeout: 15000 });
     await launchCourtsBtn.click();
 
-    const modalHeading = page.getByText(/New Court Booking|Edit Court Booking/i).first();
-    if (!(await modalHeading.isVisible().catch(() => false))) {
+    const rateTypeCard = page.getByTestId("court-booking-rate-type-card");
+    if (!(await rateTypeCard.isVisible().catch(() => false))) {
       const newBookingBtn = page
         .getByRole("button", { name: /\+ New Booking|New Reservation/i })
         .first();
@@ -134,21 +134,14 @@ test.describe("RBA Standalone Demo Sandbox (/demo-rba) — Full Pre-Client Audit
       await newBookingBtn.click();
     }
 
-    if (!(await modalHeading.isVisible().catch(() => false))) {
-      const retryBookingBtn = page
-        .getByRole("button", { name: /\+ New Booking|New Reservation/i })
-        .first();
-      if (await retryBookingBtn.isVisible().catch(() => false)) {
-        await retryBookingBtn.click();
-      }
-    }
-
+    const modalHeading = page
+      .getByText(/New Court & Facility Booking|New Court Booking|Edit Court Booking/i)
+      .first();
     await expect(modalHeading).toBeVisible({
       timeout: 10000,
     });
 
     // Verify Edit/New Court Booking modal sections do not overlap
-    const rateTypeCard = page.getByTestId("court-booking-rate-type-card");
     const pricingSection = page
       .getByTestId("court-booking-pricing-section")
       .or(page.getByTestId("court-booking-pricing-overrides-section"))

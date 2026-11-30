@@ -481,13 +481,17 @@ test.describe("Coach Portal Comprehensive E2E Suite (/coach)", () => {
 
     const openDrillSelectorBtn = page.getByRole("button", { name: /Open Drill Selector/i }).first();
     await openDrillSelectorBtn.click();
-    await expect(page.getByText("[E2E TEST] 3-Man Weave Transition").first()).toBeVisible({
+    const drillModal = page.locator("#drill-selector-modal");
+    await expect(drillModal).toBeVisible({ timeout: 10000 });
+    await expect(drillModal.getByText("[E2E TEST] 3-Man Weave Transition").first()).toBeVisible({
       timeout: 15000,
     });
-    await page
-      .getByRole("button", { name: /Close modal|Close/i })
+    await drillModal
+      .getByRole("button", { name: /Done Browsing/i })
+      .or(drillModal.locator('button[title="Close drill repository"]'))
       .first()
       .click();
+    await expect(drillModal).toBeHidden({ timeout: 10000 });
 
     const planTitleInput = page.getByPlaceholder("Transition week").first();
     await planTitleInput.fill("[E2E TEST] High Press Transition Plan");
