@@ -3245,12 +3245,17 @@ function Docs({ coachId }: { coachId: string }) {
     toast.success(`Attendance confirmed for "${w.title}".`);
   };
 
-  const folders = (db.resourceFolders || []).filter(
-    (f) =>
+  const folders = (db.resourceFolders || []).filter((f) => {
+    const ext = f as typeof f & { assignedCoaches?: string[]; assignedLevels?: string[] };
+    return (
+      !f.accessType ||
       f.accessType === "All" ||
       (f.accessType === "Group" && f.accessGroup === coach.level) ||
-      (f.accessType === "Specific" && f.accessCoaches?.includes(coach.id)),
-  );
+      (f.accessType === "Specific" && f.accessCoaches?.includes(coach.id)) ||
+      ext.assignedCoaches?.includes(coach.id) ||
+      (coach.level ? ext.assignedLevels?.includes(coach.level) : false)
+    );
+  });
 
   function openFolder(fId: string, itemCount: number) {
     update((d) => ({

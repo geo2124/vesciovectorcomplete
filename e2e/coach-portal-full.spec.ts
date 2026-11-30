@@ -189,6 +189,9 @@ async function loginAsLinkedCoach(page: Page): Promise<void> {
       {
         id: "rf-e2e-1",
         name: "[E2E TEST] Tactical Playbook 2026",
+        accessType: "All",
+        accessCoaches: [E2E_COACH_ID],
+        accessGroup: "FIBA Level 2",
         assignedCoaches: [E2E_COACH_ID],
         assignedLevels: ["FIBA Level 2"],
         items: [
