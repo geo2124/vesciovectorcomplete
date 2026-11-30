@@ -158,9 +158,12 @@ async function loginAsLinkedCoach(page: Page): Promise<void> {
     drills: [
       {
         id: "dr-e2e-1",
+        title: "[E2E TEST] 3-Man Weave Transition",
         name: "[E2E TEST] 3-Man Weave Transition",
         category: "Transition",
+        duration: 15,
         durationMinutes: 15,
+        difficulty: "Intermediate",
         intensity: "High",
         description: "Full-court passing and layup finish without dribbling.",
         createdBy: "Technical Director",

@@ -120,21 +120,39 @@ test.describe("RBA Standalone Demo Sandbox (/demo-rba) — Full Pre-Client Audit
     await expect(page.getByText(/Vescio Nexus/i).first()).toBeVisible({ timeout: 15000 });
 
     const launchCourtsBtn = page
-      .getByRole("button", { name: /Launch Courts|Court Reservation/i })
+      .getByRole("button", { name: /Launch Courts|Court Reservations/i })
       .first();
-    if (await launchCourtsBtn.isVisible().catch(() => false)) {
-      await launchCourtsBtn.click();
+    await expect(launchCourtsBtn).toBeVisible({ timeout: 15000 });
+    await launchCourtsBtn.click();
+
+    const modalHeading = page.getByText(/New Court Booking|Edit Court Booking/i).first();
+    if (!(await modalHeading.isVisible().catch(() => false))) {
+      const newBookingBtn = page
+        .getByRole("button", { name: /\+ New Booking|New Reservation/i })
+        .first();
+      await expect(newBookingBtn).toBeVisible({ timeout: 15000 });
+      await newBookingBtn.click();
     }
 
-    const newBookingBtn = page
-      .getByRole("button", { name: /\+ New Booking|New Reservation/i })
-      .first();
-    await expect(newBookingBtn).toBeVisible({ timeout: 15000 });
-    await newBookingBtn.click();
+    if (!(await modalHeading.isVisible().catch(() => false))) {
+      const retryBookingBtn = page
+        .getByRole("button", { name: /\+ New Booking|New Reservation/i })
+        .first();
+      if (await retryBookingBtn.isVisible().catch(() => false)) {
+        await retryBookingBtn.click();
+      }
+    }
+
+    await expect(modalHeading).toBeVisible({
+      timeout: 10000,
+    });
 
     // Verify Edit/New Court Booking modal sections do not overlap
     const rateTypeCard = page.getByTestId("court-booking-rate-type-card");
-    const pricingSection = page.getByTestId("court-booking-pricing-overrides-section");
+    const pricingSection = page
+      .getByTestId("court-booking-pricing-section")
+      .or(page.getByTestId("court-booking-pricing-overrides-section"))
+      .first();
     const notesSection = page.getByTestId("court-booking-notes-section");
 
     await expect(rateTypeCard).toBeVisible({ timeout: 10000 });

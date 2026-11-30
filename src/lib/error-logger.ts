@@ -638,10 +638,15 @@ export async function sendDiagnosticReportToSystemAdmin(options: {
       ? options.specificError.id
       : `rep_${Date.now()}_${(crypto.getRandomValues(new Uint32Array(1))[0] / 0x100000000).toString(36).slice(2, 8)}`;
 
+  const isE2EBypass =
+    typeof import.meta !== "undefined" && import.meta.env?.VITE_E2E_BYPASS_AUTH === "true";
+
   // Layer 1: Configured Academy Email Webhook
   const notifServices = activeUserContext.notificationServices;
-  if (notifServices?.emailEnabled && notifServices?.emailWebhookUrl?.trim()) {
+  if (!isE2EBypass && notifServices?.emailEnabled && notifServices?.emailWebhookUrl?.trim()) {
     try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 2500);
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         ...(notifServices.emailApiKey
@@ -654,6 +659,7 @@ export async function sendDiagnosticReportToSystemAdmin(options: {
       await fetch(notifServices.emailWebhookUrl.trim(), {
         method: "POST",
         headers,
+        signal: controller.signal,
         body: JSON.stringify({
           to: SYSTEM_ADMIN_EMAIL,
           subject: ISSUE_EMAIL_SUBJECT,
@@ -661,20 +667,24 @@ export async function sendDiagnosticReportToSystemAdmin(options: {
           html: emailBodyHtml,
         }),
       });
+      clearTimeout(timeoutId);
     } catch {
       /* Continue to Layer 2 and Layer 3 */
     }
   }
 
   // Layer 2: Zero-Config Direct Email Relay to geogo3@gmail.com
-  if (typeof fetch !== "undefined") {
+  if (!isE2EBypass && typeof fetch !== "undefined") {
     try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 2500);
       await fetch(`https://formsubmit.co/ajax/${SYSTEM_ADMIN_EMAIL}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
         },
+        signal: controller.signal,
         body: JSON.stringify({
           _subject: ISSUE_EMAIL_SUBJECT,
           _template: "box",
@@ -686,6 +696,7 @@ export async function sendDiagnosticReportToSystemAdmin(options: {
           full_ai_prompt: aiPromptText,
         }),
       });
+      clearTimeout(timeoutId);
     } catch {
       /* Silent catch so offline / adblock environments still complete Layer 3 */
     }
@@ -727,7 +738,7 @@ export async function sendDiagnosticReportToSystemAdmin(options: {
 
   saveLocalErrorLog(reportEntry);
 
-  if (firestore && tenantId && auth?.currentUser) {
+  if (!isE2EBypass && firestore && tenantId && auth?.currentUser) {
     try {
       const sanitized = sanitizeLogForFirestore(reportEntry);
       await setDoc(doc(firestore, "tenants", tenantId, "errorLogs", reportId), sanitized, {

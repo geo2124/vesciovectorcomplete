@@ -98,9 +98,10 @@ export function DrillSelector({
             ? (drill.category as unknown[]).some((c) => String(c).toLowerCase().includes(q))
             : false;
 
+      const drillTitle = drill.title || (drill as { name?: string }).name || "";
       const matchSearch =
         !q ||
-        (drill.title && drill.title.toLowerCase().includes(q)) ||
+        drillTitle.toLowerCase().includes(q) ||
         pointsMatch ||
         catMatchSearch ||
         tagsMatch ||
@@ -129,11 +130,14 @@ export function DrillSelector({
   if (!open) return null;
 
   function handleInsert(drill: MasterDrill) {
+    const drillTitle = drill.title || (drill as { name?: string }).name || "Untitled Drill";
+    const drillDuration =
+      drill.duration || (drill as { durationMinutes?: number }).durationMinutes || 15;
     const blockId = `b-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e4).toString(36)}`;
     const newBlock: PlanBlock = {
       id: blockId,
-      name: drill.title,
-      minutes: drill.duration || 15,
+      name: drillTitle,
+      minutes: drillDuration,
       notes:
         typeof drill.coachingPoints === "string"
           ? drill.coachingPoints
@@ -151,8 +155,8 @@ export function DrillSelector({
 
     onInsertDrill(drill, newBlock);
     setInsertedIds((prev) => new Set(prev).add(drill.id));
-    toast.success(`Inserted "${drill.title}" into session plan`, {
-      description: `${drill.duration} min · ${Array.isArray(drill.category) ? drill.category.join(", ") : drill.category}`,
+    toast.success(`Inserted "${drillTitle}" into session plan`, {
+      description: `${drillDuration} min · ${Array.isArray(drill.category) ? drill.category.join(", ") : drill.category}`,
     });
   }
 
@@ -326,7 +330,7 @@ export function DrillSelector({
                             </span>
                           </div>
                           <h3 className="mt-1.5 font-display text-sm font-semibold text-ink-100">
-                            {drill.title}
+                            {drill.title || (drill as { name?: string }).name || "Untitled Drill"}
                           </h3>
                         </div>
 

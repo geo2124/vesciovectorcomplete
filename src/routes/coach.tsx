@@ -709,11 +709,15 @@ function CoachPortal() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                const noteToSubmit = issueNote.trim();
+                setIsSubmittingIssue(true);
+                setIssueReportedConfirm(true);
+                setIssueNote("");
+                toast.success("The problem has been reported to the system administrator.");
                 try {
-                  setIsSubmittingIssue(true);
                   await sendDiagnosticReportToSystemAdmin({
                     trigger: "manual_user_report",
-                    userNote: issueNote.trim(),
+                    userNote: noteToSubmit,
                     currentUser: {
                       email:
                         user?.email ||
@@ -726,12 +730,8 @@ function CoachPortal() {
                       branch: coach.branch || currentUser?.branch || "HQ",
                     },
                   });
-                  setIssueReportedConfirm(true);
-                  setIssueNote("");
-                  toast.success("The problem has been reported to the system administrator.");
                 } catch {
-                  toast.success("The problem has been reported to the system administrator.");
-                  setIssueReportedConfirm(true);
+                  /* Already transitioned to confirmation state */
                 } finally {
                   setIsSubmittingIssue(false);
                 }

@@ -753,7 +753,7 @@ export function NexusCourtReservationsModule({
   };
 
   // Support external "+ New Booking" trigger from Vescio Nexus Hub overview card
-  const lastExternalTriggerRef = useRef<number>(externalNewBookingTrigger || 0);
+  const lastExternalTriggerRef = useRef<number>(0);
   useEffect(() => {
     if (externalNewBookingTrigger && externalNewBookingTrigger !== lastExternalTriggerRef.current) {
       lastExternalTriggerRef.current = externalNewBookingTrigger;
@@ -3110,7 +3110,10 @@ export function NexusCourtReservationsModule({
           {/* Section 3: Rate Type & Booking Recurrence Mode */}
           <div className="grid items-start gap-4 sm:grid-cols-2">
             {/* Rate Structure Box */}
-            <div className="flex flex-col rounded-lg border border-ink-800 bg-ink-950/60 p-4 pb-4 space-y-4">
+            <div
+              data-testid="court-booking-rate-type-card"
+              className="flex flex-col rounded-lg border border-ink-800 bg-ink-950/60 p-4 pb-4 space-y-4"
+            >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-display text-sm font-semibold leading-snug text-ink-100">
                   Rate Structure (Snapshot-Protected)
@@ -3298,7 +3301,10 @@ export function NexusCourtReservationsModule({
           </div>
 
           {/* Section 4: Pricing Overrides (Free Pass, Discount %, Fixed Discount) */}
-          <div className="rounded-lg border border-ink-800 bg-ink-950/70 p-4 space-y-4">
+          <div
+            data-testid="court-booking-pricing-section"
+            className="rounded-lg border border-ink-800 bg-ink-950/70 p-4 space-y-4"
+          >
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="flex flex-col gap-1">
                 <span className="font-display text-sm font-semibold leading-snug text-ink-100">
@@ -3420,7 +3426,13 @@ export function NexusCourtReservationsModule({
                 </span>
               </label>
             )}
+          </div>
 
+          {/* Section 5: Booking Notes */}
+          <div
+            data-testid="court-booking-notes-section"
+            className="rounded-lg border border-ink-800 bg-ink-950/70 p-4"
+          >
             <Field label="Booking Notes (Optional)">
               <Textarea
                 rows={2}
