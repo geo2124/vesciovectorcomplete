@@ -41,6 +41,8 @@ export function RbaDemoControlBar() {
   const [mounted, setMounted] = useState(false);
   const [tenantId, setTenantId] = useState<string>("donbosco");
   const [demoLocked, setDemoLocked] = useState<boolean>(false);
+  const [storedRoleKey, setStoredRoleKey] = useState<RbaDemoRoleKey | null>(null);
+  const [storedBranch, setStoredBranch] = useState<string | null>(null);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [busyAction, setBusyAction] = useState<null | "seed" | "reset" | "wipe">(null);
   const [progressText, setProgressText] = useState<string>("");
@@ -103,6 +105,14 @@ export function RbaDemoControlBar() {
     const syncTenant = () => {
       setTenantId(getTenantSlug());
       setDemoLocked(isDemoLocked || isRbaDemoLocked());
+      try {
+        setStoredRoleKey(
+          (window.localStorage.getItem("vv_rba_demo_role_key") as RbaDemoRoleKey | null) || null,
+        );
+        setStoredBranch(window.localStorage.getItem("vv_rba_demo_branch") || null);
+      } catch {
+        // ignore storage errors
+      }
     };
     syncTenant();
     window.addEventListener("vv:rba-demo-tenant-change", syncTenant);
@@ -207,20 +217,12 @@ export function RbaDemoControlBar() {
     return null;
   }
 
-  const storedRoleKey =
-    (typeof window !== "undefined"
-      ? (window.localStorage.getItem("vv_rba_demo_role_key") as RbaDemoRoleKey | null)
-      : null) || null;
-
   const activeRoleMeta =
     RBA_DEMO_ROLES.find((r) => r.key === storedRoleKey) ||
     RBA_DEMO_ROLES.find((r) => r.role === passwordUser?.role) ||
     RBA_DEMO_ROLES[0]!;
 
-  const activeBranch =
-    passwordUser?.branch ||
-    (typeof window !== "undefined" ? window.localStorage.getItem("vv_rba_demo_branch") : null) ||
-    activeRoleMeta.user.branch;
+  const activeBranch = passwordUser?.branch || storedBranch || activeRoleMeta.user.branch;
 
   const showBranchSwitcher =
     activeRoleMeta.role === "Branch Manager" ||

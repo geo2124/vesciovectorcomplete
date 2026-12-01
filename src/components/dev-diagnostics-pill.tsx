@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/auth";
 import { getTenantSlug } from "@/lib/utils";
 
 export function DevDiagnosticsPill() {
+  const [mounted, setMounted] = useState(false);
   const [entries, setEntries] = useState<AppDiagnosticEntry[]>([]);
   const [open, setOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -21,6 +22,7 @@ export function DevDiagnosticsPill() {
   const authCtx = useAuth();
 
   useEffect(() => {
+    setMounted(true);
     const syncDiagnostics = () => {
       setEntries([...getAppDiagnostics()]);
     };
@@ -30,6 +32,10 @@ export function DevDiagnosticsPill() {
       window.removeEventListener(APP_DIAGNOSTICS_EVENT, syncDiagnostics);
     };
   }, []);
+
+  if (!mounted) {
+    return null;
+  }
 
   const errorCount = entries.length;
 

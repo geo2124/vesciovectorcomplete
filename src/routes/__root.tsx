@@ -300,20 +300,39 @@ function DemoHostAndExpirationGate({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { isDemoLocked, passwordUser, tenantId } = useAuth();
 
-  const onDemoHost = isRbaDemoHost();
-  const demoLocked = isDemoLocked || isRbaDemoLocked() || onDemoHost;
-  const e2eBypass = import.meta.env.VITE_E2E_BYPASS_AUTH === "true" || isE2EBypassEnabled();
-  const demoExpired =
-    !e2eBypass && (demoLocked || pathname.startsWith("/demo-rba")) && isRbaDemoExpired();
+  const [mounted, setMounted] = useState(false);
+  const [gateState, setGateState] = useState<{
+    onDemoHost: boolean;
+    demoLocked: boolean;
+    demoExpired: boolean;
+  }>({
+    onDemoHost: false,
+    demoLocked: false,
+    demoExpired: false,
+  });
 
   useEffect(() => {
+    setMounted(true);
+    const onDemoHost = isRbaDemoHost();
     if (onDemoHost) {
       setRbaDemoLocked(true);
     }
-  }, [onDemoHost]);
+    const demoLocked = isDemoLocked || isRbaDemoLocked() || onDemoHost;
+    const e2eBypass = import.meta.env.VITE_E2E_BYPASS_AUTH === "true" || isE2EBypassEnabled();
+    const demoExpired =
+      !e2eBypass && (demoLocked || pathname.startsWith("/demo-rba")) && isRbaDemoExpired();
+
+    setGateState({ onDemoHost, demoLocked, demoExpired });
+  }, [isDemoLocked, pathname]);
+
+  const { onDemoHost, demoLocked, demoExpired } = gateState;
+  const isDemoJailedBlockedPath =
+    mounted &&
+    demoLocked &&
+    (pathname === "/login" || pathname === "/register" || pathname === "/admin");
 
   useEffect(() => {
-    if (!demoExpired) return;
+    if (!mounted || !demoExpired) return;
     try {
       window.localStorage.removeItem("vv_auth_session_user");
       window.sessionStorage.removeItem("vv_auth_session_user");
@@ -324,13 +343,10 @@ function DemoHostAndExpirationGate({ children }: { children: ReactNode }) {
     if (auth?.currentUser) {
       signOut(auth).catch(() => {});
     }
-  }, [demoExpired]);
-
-  const isDemoJailedBlockedPath =
-    demoLocked && (pathname === "/login" || pathname === "/register" || pathname === "/admin");
+  }, [mounted, demoExpired]);
 
   useEffect(() => {
-    if (demoExpired) return;
+    if (!mounted || demoExpired) return;
 
     if (isDemoJailedBlockedPath) {
       navigate({ to: "/demo-rba", replace: true });
@@ -344,7 +360,6 @@ function DemoHostAndExpirationGate({ children }: { children: ReactNode }) {
 
     if (onDemoHost) {
       const roleEnteredInSession =
-        typeof window !== "undefined" &&
         window.sessionStorage.getItem("vv_rba_demo_role_entered") === "true" &&
         Boolean(passwordUser && tenantId === "rba-demo");
 
@@ -359,6 +374,7 @@ function DemoHostAndExpirationGate({ children }: { children: ReactNode }) {
       }
     }
   }, [
+    mounted,
     demoExpired,
     demoLocked,
     isDemoJailedBlockedPath,
@@ -369,7 +385,7 @@ function DemoHostAndExpirationGate({ children }: { children: ReactNode }) {
     navigate,
   ]);
 
-  if (demoExpired) {
+  if (mounted && demoExpired) {
     return <RbaDemoExpiredLockScreen />;
   }
 
