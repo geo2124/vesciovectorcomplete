@@ -3136,8 +3136,9 @@ export const NexusPhysioModule: React.FC<NexusPhysioModuleProps> = ({
             ? "Edit Patient Clinical File"
             : "Comprehensive Patient Intake & Clinical Assessment"
         }
+        wide
       >
-        <div className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+        <div className="space-y-4">
           {/* 1. Personal Demographics */}
           <div className="p-3.5 rounded-xl bg-black/25 border border-ink-800 space-y-3">
             <div className="text-[11px] font-black uppercase tracking-wider text-rose-400">

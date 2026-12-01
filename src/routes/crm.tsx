@@ -1892,15 +1892,15 @@ function CrmPipelinePage() {
           wide
         >
           {editingLead && (
-            <div className="space-y-4 p-4">
-              <div className="grid items-end gap-3 sm:grid-cols-3">
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <Field label="Player Full Name *">
                   <input
                     type="text"
                     value={editingLead.playerName}
                     onChange={(e) => setEditingLead({ ...editingLead, playerName: e.target.value })}
                     placeholder="e.g., Karim Mansour"
-                    className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs leading-tight"
+                    className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 text-xs leading-tight text-ink-100"
                   />
                 </Field>
                 <Field label="Pipeline Stage">
@@ -1909,7 +1909,7 @@ function CrmPipelinePage() {
                     onChange={(e) =>
                       setEditingLead({ ...editingLead, stage: e.target.value as CrmStage })
                     }
-                    className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold leading-tight"
+                    className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 pr-8 text-xs font-semibold leading-tight text-ink-100"
                   >
                     {CRM_STAGE_CONFIG.map((st) => (
                       <option key={st.id} value={st.id}>
@@ -1923,17 +1923,17 @@ function CrmPipelinePage() {
                     type="date"
                     value={editingLead.dob || ""}
                     onChange={(e) => setEditingLead({ ...editingLead, dob: e.target.value })}
-                    className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs leading-tight"
+                    className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 font-mono text-xs leading-tight text-ink-100"
                   />
                 </Field>
               </div>
 
-              <div className="grid items-end gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
                 <Field label="Age Category">
                   <select
                     value={editingLead.category || "U-14"}
                     onChange={(e) => setEditingLead({ ...editingLead, category: e.target.value })}
-                    className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs leading-tight"
+                    className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 pr-8 text-xs leading-tight text-ink-100"
                   >
                     {(
                       db.lists?.["Age categories"] || [
@@ -1957,7 +1957,7 @@ function CrmPipelinePage() {
                     onChange={(e) =>
                       setEditingLead({ ...editingLead, preferredBranch: e.target.value })
                     }
-                    className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs leading-tight"
+                    className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 pr-8 text-xs leading-tight text-ink-100"
                   >
                     {(db.branches || []).map((b) => (
                       <option key={b.id} value={b.name}>
@@ -1973,7 +1973,7 @@ function CrmPipelinePage() {
                     onChange={(e) =>
                       setEditingLead({ ...editingLead, preferredPosition: e.target.value })
                     }
-                    className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs leading-tight"
+                    className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 pr-8 text-xs leading-tight text-ink-100"
                   >
                     {BASKETBALL_POSITIONS.map((pos) => (
                       <option key={pos} value={pos}>
@@ -1986,7 +1986,7 @@ function CrmPipelinePage() {
                   <select
                     value={editingLead.source || LEAD_SOURCES[0]}
                     onChange={(e) => setEditingLead({ ...editingLead, source: e.target.value })}
-                    className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs leading-tight"
+                    className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 pr-8 text-xs leading-tight text-ink-100"
                   >
                     {LEAD_SOURCES.map((src) => (
                       <option key={src} value={src}>
@@ -1997,14 +1997,14 @@ function CrmPipelinePage() {
                 </Field>
               </div>
 
-              <div className="grid items-end gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <Field label="Parent / Guardian Name">
                   <input
                     type="text"
                     value={editingLead.parentName || ""}
                     onChange={(e) => setEditingLead({ ...editingLead, parentName: e.target.value })}
                     placeholder="Parent Full Name"
-                    className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs leading-tight"
+                    className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 text-xs leading-tight text-ink-100"
                   />
                 </Field>
                 <Field label="Parent Phone (WhatsApp)">
@@ -2015,7 +2015,7 @@ function CrmPipelinePage() {
                       setEditingLead({ ...editingLead, parentPhone: e.target.value })
                     }
                     placeholder="+961 3 000 000"
-                    className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs leading-tight"
+                    className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 font-mono text-xs leading-tight text-ink-100"
                   />
                 </Field>
                 <Field label="Parent Email">
@@ -2026,17 +2026,17 @@ function CrmPipelinePage() {
                       setEditingLead({ ...editingLead, parentEmail: e.target.value })
                     }
                     placeholder="parent@example.com"
-                    className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs leading-tight"
+                    className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 font-mono text-xs leading-tight text-ink-100"
                   />
                 </Field>
               </div>
 
               {/* Trial Scheduled Evaluation Fields */}
-              <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/5 p-3.5">
-                <div className="mb-2 font-mono text-[10px] font-bold tracking-wider text-indigo-600 uppercase dark:text-indigo-300">
+              <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/5 p-4">
+                <div className="mb-3 font-mono text-[10px] font-bold tracking-wider text-indigo-600 uppercase dark:text-indigo-300">
                   Trial Session Evaluation Link (For Trial Scheduled Stage)
                 </div>
-                <div className="grid items-end gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <Field label="Link to Existing Team Session">
                     <select
                       value={editingLead.trialSessionId || ""}
@@ -2049,7 +2049,7 @@ function CrmPipelinePage() {
                           trialTeam: sess?.team || sess?.teamA || editingLead.trialTeam,
                         });
                       }}
-                      className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs leading-tight"
+                      className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 pr-8 text-xs leading-tight text-ink-100"
                     >
                       <option value="">— Select Team Session —</option>
                       {(db.sessions || []).map((s) => (
@@ -2065,7 +2065,7 @@ function CrmPipelinePage() {
                       onChange={(e) =>
                         setEditingLead({ ...editingLead, trialTeam: e.target.value })
                       }
-                      className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs leading-tight"
+                      className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 pr-8 text-xs leading-tight text-ink-100"
                     >
                       <option value="">— Select Squad —</option>
                       {(db.teams || []).map((t) => (
@@ -2085,7 +2085,7 @@ function CrmPipelinePage() {
                           offeredMonthlyFee: Number(e.target.value) || 0,
                         })
                       }
-                      className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs leading-tight"
+                      className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 font-mono text-xs leading-tight text-ink-100"
                     />
                   </Field>
                   <Field label="Registration / Trial Fee Collected ($)">
@@ -2100,16 +2100,16 @@ function CrmPipelinePage() {
                         })
                       }
                       placeholder="0 (optional)"
-                      className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs leading-tight"
+                      className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 font-mono text-xs leading-tight text-ink-100"
                     />
                   </Field>
                 </div>
               </div>
 
               {/* Lost / Churned & Aftersales Fields */}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-rose-500/25 bg-rose-500/5 p-3">
-                  <div className="mb-2 font-mono text-[10px] font-bold tracking-wider text-rose-600 uppercase dark:text-rose-300">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="rounded-xl border border-rose-500/25 bg-rose-500/5 p-4">
+                  <div className="mb-3 font-mono text-[10px] font-bold tracking-wider text-rose-600 uppercase dark:text-rose-300">
                     Lost / Churned Details
                   </div>
                   <Field label="Reason for Leaving">
@@ -2120,10 +2120,10 @@ function CrmPipelinePage() {
                         setEditingLead({ ...editingLead, churnReason: e.target.value })
                       }
                       placeholder="e.g., Exam schedule conflict / Injury / Relocation"
-                      className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs leading-tight"
+                      className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 text-xs leading-tight text-ink-100"
                     />
                   </Field>
-                  <div className="mt-2">
+                  <div className="mt-3">
                     <Field label="Re-Engagement Notes">
                       <input
                         type="text"
@@ -2132,17 +2132,17 @@ function CrmPipelinePage() {
                           setEditingLead({ ...editingLead, reEngagementNotes: e.target.value })
                         }
                         placeholder="e.g., Invite to Summer Camp in June"
-                        className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs leading-tight"
+                        className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 text-xs leading-tight text-ink-100"
                       />
                     </Field>
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-teal-500/25 bg-teal-500/5 p-3">
-                  <div className="mb-2 font-mono text-[10px] font-bold tracking-wider text-teal-600 uppercase dark:text-teal-300">
+                <div className="rounded-xl border border-teal-500/25 bg-teal-500/5 p-4">
+                  <div className="mb-3 font-mono text-[10px] font-bold tracking-wider text-teal-600 uppercase dark:text-teal-300">
                     Aftersales & Retention
                   </div>
-                  <div className="grid grid-cols-2 items-end gap-2">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Field label="Retention Track">
                       <select
                         value={editingLead.aftersalesCategory || "Parent Check-In"}
@@ -2152,7 +2152,7 @@ function CrmPipelinePage() {
                             aftersalesCategory: e.target.value as CrmLead["aftersalesCategory"],
                           })
                         }
-                        className="h-10 w-full rounded-xl border border-border bg-background px-2.5 py-2 text-xs leading-tight"
+                        className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 pr-8 text-xs leading-tight text-ink-100"
                       >
                         <option value="Parent Check-In">Parent Check-In</option>
                         <option value="Gear / Uniform Upsell">Gear / Uniform Upsell</option>
@@ -2169,7 +2169,7 @@ function CrmPipelinePage() {
                             campInviteStatus: e.target.value as CrmLead["campInviteStatus"],
                           })
                         }
-                        className="h-10 w-full rounded-xl border border-border bg-background px-2.5 py-2 text-xs leading-tight"
+                        className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 pr-8 text-xs leading-tight text-ink-100"
                       >
                         <option value="Not Sent">Not Sent</option>
                         <option value="Invited">Invited</option>
@@ -2178,7 +2178,7 @@ function CrmPipelinePage() {
                       </select>
                     </Field>
                   </div>
-                  <div className="mt-2">
+                  <div className="mt-3">
                     <Field label="Gear Upsell / Feedback Log">
                       <input
                         type="text"
@@ -2187,14 +2187,14 @@ function CrmPipelinePage() {
                           setEditingLead({ ...editingLead, gearUpsellNotes: e.target.value })
                         }
                         placeholder="e.g., Needs reversible jersey size YL + warmup hoodie"
-                        className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs leading-tight"
+                        className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 text-xs leading-tight text-ink-100"
                       />
                     </Field>
                   </div>
                 </div>
               </div>
 
-              <div className="grid items-end gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label="Medical / Allergy Notes">
                   <input
                     type="text"
@@ -2203,7 +2203,7 @@ function CrmPipelinePage() {
                       setEditingLead({ ...editingLead, medicalNotes: e.target.value })
                     }
                     placeholder="Asthma inhaler, ankle brace, etc."
-                    className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs leading-tight"
+                    className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 text-xs leading-tight text-ink-100"
                   />
                 </Field>
                 <Field label="General Scouting / Evaluation Notes">
@@ -2214,26 +2214,26 @@ function CrmPipelinePage() {
                       setEditingLead({ ...editingLead, generalNotes: e.target.value })
                     }
                     placeholder="Strong left-hand drive, high defensive energy..."
-                    className="h-10 w-full rounded-xl border border-border bg-background px-3 py-2 text-xs leading-tight"
+                    className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 text-xs leading-tight text-ink-100"
                   />
                 </Field>
               </div>
 
-              <div className="flex justify-end gap-2 border-t border-border pt-3">
+              <div className="flex flex-wrap items-center justify-end gap-3 border-t border-ink-800 pt-4">
                 <button
                   type="button"
                   onClick={() => {
                     setIsLeadFormOpen(false);
                     setEditingLead(null);
                   }}
-                  className="rounded-xl border border-border px-4 py-2 text-xs font-semibold"
+                  className="rounded-lg border border-ink-700 px-4 py-2 text-xs font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleSaveLeadForm}
-                  className="rounded-xl bg-primary px-5 py-2 text-xs font-bold text-primary-foreground"
+                  className="rounded-lg bg-primary px-5 py-2 text-xs font-bold text-primary-foreground"
                 >
                   Save CRM Card
                 </button>
@@ -2248,9 +2248,9 @@ function CrmPipelinePage() {
           onClose={() => setIsSettingsOpen(false)}
           title="CRM Settings — Idle-to-Lost Automation"
         >
-          <div className="space-y-4 p-4">
+          <div className="space-y-4">
             <div className="rounded-2xl border border-border bg-secondary/30 p-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <div>
                   <div className="text-sm font-bold text-foreground">
                     Automatic Idle-to-Lost Churn Engine
@@ -2271,13 +2271,13 @@ function CrmPipelinePage() {
                       autoChurnEnabled: e.target.checked,
                     })
                   }
-                  className="size-4 accent-primary"
+                  className="size-4 shrink-0 accent-primary"
                 />
               </div>
             </div>
 
             <Field label="Auto-Churn Threshold Mode">
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <button
                   type="button"
                   onClick={() =>
@@ -2329,7 +2329,7 @@ function CrmPipelinePage() {
                       key={w}
                       type="button"
                       onClick={() => setSettingsDraft({ ...settingsDraft, autoChurnWeeks: w })}
-                      className={`rounded-xl border px-3.5 py-2 font-mono text-xs font-bold ${
+                      className={`rounded-lg border px-3.5 py-2 font-mono text-xs font-bold ${
                         settingsDraft.autoChurnWeeks === w
                           ? "border-primary bg-primary text-primary-foreground"
                           : "border-border bg-background text-foreground hover:bg-secondary"
@@ -2349,17 +2349,17 @@ function CrmPipelinePage() {
                         autoChurnWeeks: Math.max(1, Number(e.target.value) || 4),
                       })
                     }
-                    className="w-24 rounded-xl border border-border bg-background px-3 py-2 font-mono text-xs"
+                    className="h-10 w-24 min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 font-mono text-xs text-ink-100"
                   />
                 </div>
               </Field>
             )}
 
-            <div className="flex items-center justify-between border-t border-border pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-800 pt-4">
               <button
                 type="button"
                 onClick={() => runCrmAutoChurnCheck({ silent: false })}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-secondary px-3.5 py-2 text-xs font-semibold hover:bg-secondary/80"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-secondary px-3.5 py-2 text-xs font-semibold hover:bg-secondary/80"
               >
                 <RefreshCw className="size-3.5" />
                 Test Auto-Churn Now
@@ -2368,14 +2368,14 @@ function CrmPipelinePage() {
                 <button
                   type="button"
                   onClick={() => setIsSettingsOpen(false)}
-                  className="rounded-xl border border-border px-4 py-2 text-xs font-semibold"
+                  className="rounded-lg border border-ink-700 px-4 py-2 text-xs font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleSaveCrmSettings}
-                  className="rounded-xl bg-primary px-5 py-2 text-xs font-bold text-primary-foreground"
+                  className="rounded-lg bg-primary px-5 py-2 text-xs font-bold text-primary-foreground"
                 >
                   Save CRM Settings
                 </button>
@@ -2391,7 +2391,7 @@ function CrmPipelinePage() {
           title={`Move ${churnModalTarget?.playerName || "Player"} to Lost Clients / Churned`}
         >
           {churnModalTarget && (
-            <div className="space-y-4 p-4">
+            <div className="space-y-4">
               <p className="text-xs text-muted-foreground">
                 Record the reason for leaving and re-engagement notes so your coaching and retention
                 team can follow up for future cycles or seasonal camps.
@@ -2402,7 +2402,7 @@ function CrmPipelinePage() {
                   value={churnReasonInput}
                   onChange={(e) => setChurnReasonInput(e.target.value)}
                   placeholder="e.g., School exams / Injury / Financial / Switched sport"
-                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs"
+                  className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 text-xs text-ink-100"
                 />
               </Field>
               <Field label="Re-Engagement Notes">
@@ -2411,21 +2411,21 @@ function CrmPipelinePage() {
                   value={reEngagementInput}
                   onChange={(e) => setReEngagementInput(e.target.value)}
                   placeholder="e.g., Follow up in 4 weeks before Summer Camp registration"
-                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs"
+                  className="h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 text-xs text-ink-100"
                 />
               </Field>
-              <div className="flex justify-end gap-2 border-t border-border pt-3">
+              <div className="flex flex-wrap items-center justify-end gap-3 border-t border-ink-800 pt-4">
                 <button
                   type="button"
                   onClick={() => setChurnModalTarget(null)}
-                  className="rounded-xl border border-border px-4 py-2 text-xs font-semibold"
+                  className="rounded-lg border border-ink-700 px-4 py-2 text-xs font-semibold"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmChurnModal}
-                  className="rounded-xl bg-rose-600 px-5 py-2 text-xs font-bold text-white hover:bg-rose-500"
+                  className="rounded-lg bg-rose-600 px-5 py-2 text-xs font-bold text-white hover:bg-rose-500"
                 >
                   Confirm Move to Lost Clients
                 </button>

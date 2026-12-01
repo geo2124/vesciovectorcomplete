@@ -452,8 +452,13 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    <label className={cn("flex min-w-0 flex-col justify-end [&>*:nth-child(2)]:mt-0", className)}>
-      <span className={cn("label-mono block text-[11px] leading-snug mb-1.5", labelClassName)}>
+    <label className={cn("flex min-w-0 flex-col [&>*:nth-child(2)]:mt-0", className)}>
+      <span
+        className={cn(
+          "mb-1.5 block text-xs font-medium leading-normal tracking-wide text-ink-300",
+          labelClassName,
+        )}
+      >
         {label}
       </span>
       {children}
@@ -467,10 +472,10 @@ export function Field({
 }
 
 const controlCls =
-  "mt-1.5 h-10 w-full rounded-md bg-ink-850 px-3 py-2 font-ui text-sm leading-tight text-ink-100 ring-1 ring-ink-700 placeholder:text-ink-400 focus:outline-none focus:ring-court-500/60";
+  "mt-1.5 h-10 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 font-ui text-sm leading-tight text-ink-100 placeholder:text-ink-400 focus:border-court-500 focus:outline-none focus:ring-1 focus:ring-court-500/60";
 
 const textareaControlCls =
-  "mt-1.5 w-full rounded-md bg-ink-850 px-3 py-2 font-ui text-sm leading-tight text-ink-100 ring-1 ring-ink-700 placeholder:text-ink-400 focus:outline-none focus:ring-court-500/60";
+  "mt-1.5 w-full min-w-0 box-border rounded-lg border border-ink-700/80 bg-ink-850 px-3 py-2 font-ui text-sm leading-normal text-ink-100 placeholder:text-ink-400 focus:border-court-500 focus:outline-none focus:ring-1 focus:ring-court-500/60";
 
 function invokeChangeHandler<T extends HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -556,7 +561,7 @@ export function Select({
       value={value ?? ""}
       disabled={disabled}
       onChange={(e) => invokeChangeHandler(onChange, e)}
-      className={cn(controlCls, className)}
+      className={cn(controlCls, "pr-8", className)}
     >
       {safeOptions.map((o) => {
         const optValue = typeof o === "string" ? o : o.value;
@@ -587,7 +592,7 @@ export function Toggle({
     <button
       type="button"
       onClick={() => onChange(!on)}
-      className={`flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left ring-1 transition-colors ${
+      className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left ring-1 transition-colors ${
         on ? "bg-court-500/10 ring-court-500/40" : "bg-ink-850 ring-ink-700"
       }`}
     >
@@ -657,13 +662,13 @@ export function Modal({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/70 p-2 backdrop-blur-sm sm:p-6">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-6 backdrop-blur-sm">
       <div
-        className={`panel max-h-[90dvh] overflow-y-auto overflow-x-hidden box-border w-[95vw] sm:w-full max-w-full rounded-lg pb-[env(safe-area-inset-bottom)] ${
-          wide ? "sm:max-w-4xl" : "sm:max-w-xl"
-        }`}
+        className={`panel flex w-full ${
+          wide ? "max-w-3xl sm:max-w-4xl" : "max-w-2xl"
+        } max-h-[90vh] flex-col overflow-hidden rounded-xl border border-ink-800 bg-ink-900 shadow-2xl box-border`}
       >
-        <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-ink-800 bg-ink-900/95 px-4 py-3 backdrop-blur min-w-0">
+        <header className="shrink-0 flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-900 px-5 py-4 sm:px-6 min-w-0">
           <div className="min-w-0 flex-1">
             <h2 className="font-display text-base tracking-tight text-ink-100 truncate">{title}</h2>
             {meta ? <div className="label-mono mt-0.5 truncate">{meta}</div> : null}
@@ -679,7 +684,7 @@ export function Modal({
         </header>
         {onSubmit ? (
           <form
-            className="min-w-0 max-w-full overflow-x-hidden box-border"
+            className="flex min-h-0 flex-1 flex-col overflow-hidden box-border"
             onSubmit={async (e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -690,8 +695,13 @@ export function Modal({
               }
             }}
           >
-            <div className="min-w-0 max-w-full overflow-x-hidden box-border">{children}</div>
-            <div className="sticky bottom-0 flex flex-wrap gap-2 border-t border-ink-800 bg-ink-900/95 px-4 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur">
+            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-5 sm:px-6 box-border [&>div.p-4:not([class*='border']):not([class*='rounded'])]:p-0">
+              {children}
+            </div>
+            <div className="shrink-0 flex flex-wrap items-center justify-end gap-3 border-t border-ink-800 bg-ink-950/40 px-5 py-4 sm:px-6">
+              <Button variant="ghost" type="button" onClick={onClose}>
+                Cancel
+              </Button>
               <Button
                 type="submit"
                 onClick={async (e) => {
@@ -706,13 +716,12 @@ export function Modal({
               >
                 {submitLabel}
               </Button>
-              <Button variant="ghost" type="button" onClick={onClose}>
-                Cancel
-              </Button>
             </div>
           </form>
         ) : (
-          <div className="min-w-0 max-w-full overflow-x-hidden box-border">{children}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-5 sm:px-6 box-border [&>div.p-4:not([class*='border']):not([class*='rounded'])]:p-0">
+            {children}
+          </div>
         )}
       </div>
     </div>

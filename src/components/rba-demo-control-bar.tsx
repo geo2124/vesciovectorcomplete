@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   Building2,
@@ -7,6 +7,7 @@ import {
   Database,
   ExternalLink,
   FlaskConical,
+  GripVertical,
   LogOut,
   RefreshCw,
   ShieldCheck,
@@ -29,6 +30,8 @@ import {
   type RbaDemoRoleKey,
 } from "@/lib/rba-demo-seed";
 
+const RBA_BAR_POS_SESSION_KEY = "vv_rba_bar_pos";
+
 export function RbaDemoControlBar() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -42,9 +45,61 @@ export function RbaDemoControlBar() {
   const [busyAction, setBusyAction] = useState<null | "seed" | "reset" | "wipe">(null);
   const [progressText, setProgressText] = useState<string>("");
   const [confirmAction, setConfirmAction] = useState<null | "reset" | "wipe">(null);
+  const [customPos, setCustomPos] = useState<{ x: number; y: number } | null>(null);
+
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    moved: boolean;
+  } | null>(null);
+
+  const clampPosition = useCallback((x: number, y: number) => {
+    if (typeof window === "undefined") return { x, y };
+    const el = barRef.current;
+    const width = el?.offsetWidth || 320;
+    const height = el?.offsetHeight || 64;
+    const margin = 8;
+    const maxX = Math.max(margin, window.innerWidth - width - margin);
+    const maxY = Math.max(margin, window.innerHeight - height - margin);
+    return {
+      x: Math.min(Math.max(margin, Math.round(x)), maxX),
+      y: Math.min(Math.max(margin, Math.round(y)), maxY),
+    };
+  }, []);
+
+  const applyDomPosition = useCallback((pos: { x: number; y: number } | null) => {
+    const el = barRef.current;
+    if (!el) return;
+    if (!pos) {
+      el.style.left = "";
+      el.style.top = "";
+      el.style.right = "";
+      el.style.bottom = "";
+      return;
+    }
+    el.style.left = `${pos.x}px`;
+    el.style.top = `${pos.y}px`;
+    el.style.right = "auto";
+    el.style.bottom = "auto";
+  }, []);
 
   useEffect(() => {
     setMounted(true);
+    try {
+      const saved = window.sessionStorage.getItem(RBA_BAR_POS_SESSION_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as { x?: number; y?: number };
+        if (typeof parsed?.x === "number" && typeof parsed?.y === "number") {
+          setCustomPos({ x: parsed.x, y: parsed.y });
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
     const syncTenant = () => {
       setTenantId(getTenantSlug());
       setDemoLocked(isDemoLocked || isRbaDemoLocked());
@@ -59,6 +114,94 @@ export function RbaDemoControlBar() {
       window.removeEventListener("storage", syncTenant);
     };
   }, [location.pathname, isDemoLocked]);
+
+  useEffect(() => {
+    if (!mounted || tenantId !== RBA_DEMO_TENANT_ID) return;
+    if (!customPos) {
+      applyDomPosition(null);
+      return;
+    }
+    const clamped = clampPosition(customPos.x, customPos.y);
+    applyDomPosition(clamped);
+
+    const handleResize = () => {
+      const next = clampPosition(clamped.x, clamped.y);
+      applyDomPosition(next);
+      setCustomPos((prev) => (prev && (prev.x !== next.x || prev.y !== next.y) ? next : prev));
+      try {
+        window.sessionStorage.setItem(RBA_BAR_POS_SESSION_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [mounted, tenantId, customPos, isCollapsed, clampPosition, applyDomPosition]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      !target.closest("[data-rba-drag-handle='true']") &&
+      target.closest("button, select, input, a, label")
+    ) {
+      return;
+    }
+    const el = barRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore pointer capture failures in synthetic test events
+    }
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: rect.left,
+      origY: rect.top,
+      moved: false,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const st = dragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    const dx = e.clientX - st.startX;
+    const dy = e.clientY - st.startY;
+    if (!st.moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) {
+      return;
+    }
+    st.moved = true;
+    const next = clampPosition(st.origX + dx, st.origY + dy);
+    applyDomPosition(next);
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    const st = dragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    dragStateRef.current = null;
+    if (st.moved) {
+      const dx = e.clientX - st.startX;
+      const dy = e.clientY - st.startY;
+      const finalPos = clampPosition(st.origX + dx, st.origY + dy);
+      setCustomPos(finalPos);
+      applyDomPosition(finalPos);
+      try {
+        window.sessionStorage.setItem(RBA_BAR_POS_SESSION_KEY, JSON.stringify(finalPos));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  };
 
   if (!mounted || tenantId !== RBA_DEMO_TENANT_ID) {
     return null;
@@ -180,39 +323,72 @@ export function RbaDemoControlBar() {
     navigate({ to: "/" });
   };
 
+  const defaultPositionClass = location.pathname.startsWith("/coach")
+    ? "bottom-20 right-3"
+    : "bottom-3 right-3";
+
   return (
     <>
       <div
+        ref={barRef}
         data-testid="rba-demo-control-bar"
-        className="fixed bottom-3 right-3 z-40 max-w-[calc(100vw-1.5rem)] font-sans"
+        className={`fixed ${defaultPositionClass} z-40 max-w-[calc(100vw-1.5rem)] font-sans`}
       >
         {isCollapsed ? (
-          <button
-            type="button"
-            onClick={() => setIsCollapsed(false)}
-            data-testid="rba-demo-expand-btn"
-            className="flex items-center gap-2 border border-orange-500/50 bg-zinc-950/95 px-3.5 py-2 text-xs font-semibold text-white shadow-2xl backdrop-blur-md transition-colors hover:border-orange-400 hover:bg-zinc-900"
-          >
-            <FlaskConical className="h-3.5 w-3.5 text-orange-400" />
-            <span
-              data-testid="rba-interactive-demo-badge"
-              className="font-mono uppercase tracking-wider text-orange-400"
+          <div className="flex items-stretch border border-orange-500/50 bg-zinc-950/95 shadow-2xl backdrop-blur-md">
+            <div
+              data-rba-drag-handle="true"
+              data-testid="rba-demo-drag-handle"
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              title="Drag to reposition RBA Demo Control Bar"
+              className="flex cursor-grab items-center border-r border-zinc-800 px-1.5 text-zinc-400 hover:text-orange-400 active:cursor-grabbing touch-none select-none"
             >
-              RBA Interactive Demo Mode
-            </span>
-            <span className="text-zinc-300">· {activeRoleMeta.title}</span>
-            <span
-              data-testid="rba-demo-expiry-badge"
-              className="border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
+              <GripVertical className="h-3.5 w-3.5" />
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsCollapsed(false)}
+              data-testid="rba-demo-expand-btn"
+              className="flex items-center gap-2 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-zinc-900"
             >
-              Demo active until 12/12/2026
-            </span>
-            <ChevronUp className="h-3.5 w-3.5 text-zinc-400" />
-          </button>
+              <FlaskConical className="h-3.5 w-3.5 text-orange-400" />
+              <span
+                data-testid="rba-interactive-demo-badge"
+                className="font-mono uppercase tracking-wider text-orange-400"
+              >
+                RBA Interactive Demo Mode
+              </span>
+              <span className="text-zinc-300">· {activeRoleMeta.title}</span>
+              <span
+                data-testid="rba-demo-expiry-badge"
+                className="border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
+              >
+                Demo active until 12/12/2026
+              </span>
+              <ChevronUp className="h-3.5 w-3.5 text-zinc-400" />
+            </button>
+          </div>
         ) : (
           <div className="border border-orange-500/40 bg-zinc-950/95 p-3 text-xs text-zinc-100 shadow-2xl backdrop-blur-md sm:p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2.5">
+            <div
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-2.5 cursor-grab active:cursor-grabbing touch-none select-none"
+            >
               <div className="flex items-center gap-2">
+                <span
+                  data-rba-drag-handle="true"
+                  data-testid="rba-demo-drag-handle"
+                  title="Drag to reposition RBA Demo Control Bar"
+                  className="flex h-6 w-5 cursor-grab items-center justify-center text-zinc-400 hover:text-orange-400 active:cursor-grabbing touch-none"
+                >
+                  <GripVertical className="h-3.5 w-3.5" />
+                </span>
                 <span className="flex h-6 w-6 items-center justify-center bg-orange-500/15 text-orange-400">
                   <FlaskConical className="h-3.5 w-3.5" />
                 </span>

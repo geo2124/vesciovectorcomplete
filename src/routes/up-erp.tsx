@@ -2607,9 +2607,10 @@ function VescioNexusHub() {
         }
         meta="Configure Courts (Full/HCA/HCB rates), Gym Capacity, Physio Rooms & POS Register for this branch"
         onClose={() => setBranchModalOpen(false)}
+        wide
       >
-        <div className="p-4 space-y-5 max-h-[78vh] overflow-y-auto">
-          <div className="grid items-end gap-3 sm:grid-cols-3">
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Field label="Branch Name">
               <Input
                 value={branchForm.name}
@@ -2636,7 +2637,7 @@ function VescioNexusHub() {
             </Field>
           </div>
 
-          <div className="grid items-end gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Field label="Address / Location">
               <Input
                 value={branchForm.address}
@@ -2765,7 +2766,7 @@ function VescioNexusHub() {
             <div className="font-mono text-xs font-bold text-sky-300">
               2. Gym &amp; Strength Floor Setup
             </div>
-            <div className="grid items-end gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <Field label="Max Gym Athlete Capacity">
                 <Input
                   type="number"
@@ -2798,7 +2799,7 @@ function VescioNexusHub() {
             <div className="font-mono text-xs font-bold text-rose-300">
               3. Physiotherapy &amp; Sports Medicine Rooms
             </div>
-            <div className="grid items-end gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <Field label="Physio Treatment Rooms">
                 <Input
                   type="number"
@@ -2839,7 +2840,7 @@ function VescioNexusHub() {
             <div className="font-mono text-xs font-bold text-amber-300">
               4. On-Site Kiosk POS Register Setup
             </div>
-            <div className="grid items-end gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <Field label="POS Register Terminal Name">
                 <Input
                   value={branchForm.posRegisterName}
@@ -2894,8 +2895,8 @@ function VescioNexusHub() {
         meta="Post an operating or direct module expense directly to the double-entry accounting ledger"
         onClose={() => setNexusExpenseOpen(false)}
       >
-        <div className="space-y-4 p-4">
-          <div className="grid items-end gap-3 sm:grid-cols-2">
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Module / Cost Center">
               <Select
                 value={nexusExpenseForm.module}
