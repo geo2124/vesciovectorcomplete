@@ -436,4 +436,71 @@ describe("Firestore Security Rules Multi-Tenant & RBAC Verification", () => {
     await assertFails(getDoc(doc(anonDb, "master_console", "config")));
     await assertFails(getDoc(doc(anonDb, "academies", TENANT_A)));
   });
+
+  it("7. Main System Lockdown: allows geogo3@gmail.com to read/write main tenant data (donbosco, tenant-A, users, master_console) and strictly denies unauthorized authenticated emails (intruder@example.com)", async () => {
+    const geogoDb = testEnv
+      .authenticatedContext("uid-geogo-master", {
+        email: "geogo3@gmail.com",
+        firebase: { sign_in_provider: "google.com" },
+      })
+      .firestore();
+
+    // geogo3@gmail.com CAN read and write main tenant data (donbosco & tenant-A) and global admin collections
+    await assertSucceeds(
+      setDoc(doc(geogoDb, "tenants", "donbosco"), {
+        name: "Don Bosco Academy",
+      }),
+    );
+    await assertSucceeds(getDoc(doc(geogoDb, "tenants", "donbosco")));
+    await assertSucceeds(
+      setDoc(doc(geogoDb, "tenants", "donbosco", "players", "db-player-1"), {
+        id: "db-player-1",
+        name: "Main Tenant Athlete",
+        branch: "HQ",
+        fee: 150,
+      }),
+    );
+    await assertSucceeds(getDoc(doc(geogoDb, "tenants", "donbosco", "players", "db-player-1")));
+    await assertSucceeds(getDoc(doc(geogoDb, "tenants", TENANT_A, "players", "player-a1")));
+    await assertSucceeds(getDoc(doc(geogoDb, "tenants", TENANT_A, "ledger", "led-a1")));
+    await assertSucceeds(
+      setDoc(doc(geogoDb, "users", "uid-geogo-master"), {
+        email: "geogo3@gmail.com",
+        role: "Super Admin",
+      }),
+    );
+    await assertSucceeds(getDoc(doc(geogoDb, "users", "uid-geogo-master")));
+
+    // Unauthorized authenticated user (intruder@example.com) is strictly DENIED on main tenant data
+    const intruderDb = testEnv
+      .authenticatedContext("uid-intruder", {
+        email: "intruder@example.com",
+        firebase: { sign_in_provider: "google.com" },
+      })
+      .firestore();
+
+    await assertFails(getDoc(doc(intruderDb, "tenants", "donbosco")));
+    await assertFails(getDoc(doc(intruderDb, "tenants", "donbosco", "players", "db-player-1")));
+    await assertFails(
+      setDoc(doc(intruderDb, "tenants", "donbosco", "players", "hack-player"), {
+        name: "Intruder Player",
+      }),
+    );
+    await assertFails(getDoc(doc(intruderDb, "tenants", TENANT_A)));
+    await assertFails(getDoc(doc(intruderDb, "tenants", TENANT_A, "players", "player-a1")));
+    await assertFails(getDoc(doc(intruderDb, "tenants", TENANT_A, "ledger", "led-a1")));
+    await assertFails(
+      setDoc(doc(intruderDb, "tenants", TENANT_A, "players", "intruder-player"), {
+        name: "Intruder Write",
+      }),
+    );
+    await assertFails(getDoc(doc(intruderDb, "users", "uid-geogo-master")));
+    await assertFails(getDoc(doc(intruderDb, "users", "uid-intruder")));
+    await assertFails(
+      setDoc(doc(intruderDb, "users", "uid-intruder"), {
+        email: "intruder@example.com",
+        role: "Super Admin",
+      }),
+    );
+  });
 });

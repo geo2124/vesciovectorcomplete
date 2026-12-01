@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
+import { isRbaDemoHost } from "./demo-config";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -12,16 +13,22 @@ export const RBA_DEMO_LOCKED_SESSION_KEY = "vv_rba_demo_locked";
 export function isRbaDemoLocked(): boolean {
   if (typeof window === "undefined") return false;
   try {
+    if (isRbaDemoHost()) {
+      window.sessionStorage.setItem(RBA_DEMO_LOCKED_SESSION_KEY, "true");
+      window.localStorage.setItem("vv_current_tenant", RBA_DEMO_TENANT_SLUG);
+      window.localStorage.setItem("activeTenantSlug", RBA_DEMO_TENANT_SLUG);
+      return true;
+    }
     return window.sessionStorage.getItem(RBA_DEMO_LOCKED_SESSION_KEY) === "true";
   } catch {
-    return false;
+    return isRbaDemoHost();
   }
 }
 
 export function setRbaDemoLocked(locked: boolean): void {
   if (typeof window === "undefined") return;
   try {
-    if (locked) {
+    if (locked || isRbaDemoHost()) {
       window.sessionStorage.setItem(RBA_DEMO_LOCKED_SESSION_KEY, "true");
       window.localStorage.setItem("vv_current_tenant", RBA_DEMO_TENANT_SLUG);
       window.localStorage.setItem("activeTenantSlug", RBA_DEMO_TENANT_SLUG);

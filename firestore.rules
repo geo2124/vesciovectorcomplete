@@ -10,8 +10,15 @@ service cloud.firestore {
         request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
+    function isMasterOwner() {
+      return request.auth != null &&
+        request.auth.token.email != null &&
+        request.auth.token.email.lower() == 'geogo3@gmail.com';
+    }
+
     function hasSuperAdminUserDoc() {
       return isSignedIn() &&
+        isMasterOwner() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in [
           'SUPER_ADMIN',
@@ -25,21 +32,8 @@ service cloud.firestore {
 
     function isSuperAdmin() {
       return isSignedIn() && (
+        isMasterOwner() ||
         request.auth.token.admin == true ||
-        (request.auth.token.email != null && (
-          request.auth.token.email.lower() == 'geogo3@gmail.com' ||
-          request.auth.token.email.lower() == 'piakerbej@gmail.com' ||
-          request.auth.token.email.lower() == 'piakerbaje@gmail.com' ||
-          request.auth.token.email.lower() == 'jess.chakh22@gmail.com'
-        )) ||
-        (request.auth.token.role != null && (
-          request.auth.token.role == 'SUPER_ADMIN' ||
-          request.auth.token.role == 'Super Admin' ||
-          request.auth.token.role == 'super_admin' ||
-          request.auth.token.role == 'Academy Manager' ||
-          request.auth.token.role == 'ACADEMY_MANAGER' ||
-          request.auth.token.role == 'academy_manager'
-        )) ||
         hasSuperAdminUserDoc()
       );
     }
@@ -129,11 +123,14 @@ service cloud.firestore {
 
     function belongsToTenant(tenantId) {
       return isSignedIn() && isUserActive(tenantId) && (
-        isSuperAdmin() ||
-        isTenantProtectedSuperAdmin(tenantId) ||
-        userDocExists(tenantId, request.auth.uid) ||
-        hasTenantRoleMapEntry(tenantId) ||
-        hasTenantMemberEmail(tenantId)
+        isMasterOwner() ||
+        (tenantId != 'donbosco' && (
+          isSuperAdmin() ||
+          isTenantProtectedSuperAdmin(tenantId) ||
+          userDocExists(tenantId, request.auth.uid) ||
+          hasTenantRoleMapEntry(tenantId) ||
+          hasTenantMemberEmail(tenantId)
+        ))
       );
     }
 
@@ -143,16 +140,19 @@ service cloud.firestore {
 
     function isTenantAdmin(tenantId) {
       return isSignedIn() && isUserActive(tenantId) && (
-        isSuperAdmin() ||
-        isTenantProtectedSuperAdmin(tenantId) ||
-        hasTenantRole(tenantId, [
-          'SUPER_ADMIN',
-          'Super Admin',
-          'super_admin',
-          'ACADEMY_MANAGER',
-          'Academy Manager',
-          'academy_manager'
-        ])
+        isMasterOwner() ||
+        (tenantId != 'donbosco' && (
+          isSuperAdmin() ||
+          isTenantProtectedSuperAdmin(tenantId) ||
+          hasTenantRole(tenantId, [
+            'SUPER_ADMIN',
+            'Super Admin',
+            'super_admin',
+            'ACADEMY_MANAGER',
+            'Academy Manager',
+            'academy_manager'
+          ])
+        ))
       );
     }
 
@@ -279,52 +279,49 @@ service cloud.firestore {
     }
 
     function isGeogoOwner() {
-      return isSignedIn() && (
-        isSuperAdmin() ||
-        (request.auth.token.email != null && request.auth.token.email.lower() == 'geogo3@gmail.com')
-      );
+      return isSignedIn() && isMasterOwner();
     }
 
     // ----------------------------------------------------
     // Root Users Collection (/users/{userId})
     // ----------------------------------------------------
     match /users/{userId} {
-      allow read: if isSignedIn() && (request.auth.uid == userId || isSuperAdmin());
-      allow create, update: if isSuperAdmin() &&
+      allow read: if isSignedIn() && isMasterOwner();
+      allow create, update: if isSignedIn() && isMasterOwner() &&
         !('password' in request.resource.data) &&
         !('passwordHash' in request.resource.data);
-      allow delete: if isSuperAdmin();
+      allow delete: if isSignedIn() && isMasterOwner();
     }
 
     // ----------------------------------------------------
     // Connection Health & Platform Console Collections
     // ----------------------------------------------------
     match /test/{docId} {
-      allow read: if isSignedIn();
-      allow write: if isSuperAdmin();
+      allow read: if isSignedIn() && isMasterOwner();
+      allow write: if isSignedIn() && isMasterOwner();
     }
 
     match /platformClients/{clientId} {
-      allow read, write: if isSuperAdmin() || isGeogoOwner();
+      allow read, write: if isSignedIn() && isMasterOwner();
     }
 
     match /master_console/{docId} {
-      allow read, write: if isSuperAdmin() || isGeogoOwner();
+      allow read, write: if isSignedIn() && isMasterOwner();
       match /{subcollection=**} {
-        allow read, write: if isSuperAdmin() || isGeogoOwner();
+        allow read, write: if isSignedIn() && isMasterOwner();
       }
     }
 
     // ----------------------------------------------------
     // Isolated RBA Interactive Demo Sandbox (/tenants/rba-demo/**)
     // Permits authenticated sessions (including Firebase Anonymous Auth)
-    // strictly inside tenants/rba-demo/** and nowhere else.
+    // strictly inside tenants/rba-demo/** before 2026-12-13 (end of 12/12/2026).
     // ----------------------------------------------------
     match /tenants/rba-demo {
-      allow read, write: if request.auth != null;
+      allow read, write: if request.auth != null && request.time < timestamp.date(2026, 12, 13);
 
       match /{document=**} {
-        allow read, write: if request.auth != null;
+        allow read, write: if request.auth != null && request.time < timestamp.date(2026, 12, 13);
       }
     }
 

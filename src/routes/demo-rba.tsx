@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { ensureRbaDemoAnonymousAuth, isE2EBypassEnabled } from "@/lib/auth";
+import { isRbaDemoExpired } from "@/lib/demo-config";
+import { RbaDemoExpiredLockScreen } from "@/routes/__root";
 import { setRbaDemoLocked, setTenantSlug } from "@/lib/utils";
 import { useDB } from "@/lib/data-store";
 import {
@@ -52,6 +54,8 @@ function RbaDemoLauncherPage() {
   applyImmediateRbaDemoLock();
   const navigate = useNavigate();
   const { db } = useDB();
+  const isExpired =
+    import.meta.env.VITE_E2E_BYPASS_AUTH !== "true" && !isE2EBypassEnabled() && isRbaDemoExpired();
 
   const [isClientHydrated, setIsClientHydrated] = useState<boolean>(false);
   const [selectedBranch, setSelectedBranch] = useState<string>("RBA Main Campus");
@@ -63,6 +67,7 @@ function RbaDemoLauncherPage() {
   // Switch active tenant context to rba-demo on mount, lock demo jail, authenticate anonymously, and auto-seed on first visit
   useEffect(() => {
     applyImmediateRbaDemoLock();
+    if (isExpired) return;
     if (import.meta.env.VITE_E2E_BYPASS_AUTH !== "true" && !isE2EBypassEnabled()) {
       void ensureRbaDemoAnonymousAuth().catch((err) => {
         console.warn("RBA Demo anonymous auth fallback:", err);
@@ -83,13 +88,22 @@ function RbaDemoLauncherPage() {
       }
     }
     setIsClientHydrated(true);
-  }, []);
+  }, [isExpired]);
+
+  if (isExpired) {
+    return <RbaDemoExpiredLockScreen />;
+  }
 
   const handleEnterRole = (roleKey: RbaDemoRoleKey) => {
     const roleMeta = RBA_DEMO_ROLES.find((r) => r.key === roleKey);
     if (!roleMeta) return;
 
     applyImmediateRbaDemoLock();
+    try {
+      window.sessionStorage.setItem("vv_rba_demo_role_entered", "true");
+    } catch {
+      // ignore storage errors
+    }
 
     if (import.meta.env.VITE_E2E_BYPASS_AUTH !== "true" && !isE2EBypassEnabled()) {
       void ensureRbaDemoAnonymousAuth().catch((err) => {

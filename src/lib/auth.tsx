@@ -30,6 +30,8 @@ import firebaseConfig from "../../firebase-applet-config.json";
 import { seedUsers, type UserAccount } from "./auth-users";
 import { isProtectedSuperAdminEmail, type Coach } from "./mock-data";
 import { getTenantSlug, isRbaDemoLocked, setRbaDemoLocked, setTenantSlug } from "./utils";
+import { MAIN_ADMIN_ALLOWLIST, isAllowedMainAdminEmail, isRbaDemoHost } from "./demo-config";
+import { toast } from "sonner";
 
 type AuthContextType = {
   user: User | null;
@@ -502,6 +504,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           try {
             const parsed = JSON.parse(sessionRaw);
             if (parsed) {
+              const inDemoMode =
+                isRbaDemoSandboxActive() ||
+                isRbaDemoLocked() ||
+                isRbaDemoHost() ||
+                getTenantSlug() === "rba-demo";
+              const e2eActive =
+                import.meta.env.VITE_E2E_BYPASS_AUTH === "true" || isE2EBypassEnabled();
+              if (!inDemoMode && !e2eActive && !isAllowedMainAdminEmail(parsed.email)) {
+                window.localStorage.removeItem("vv_auth_session_user");
+                window.sessionStorage.removeItem("vv_auth_session_user");
+                setPasswordUser(null);
+                setUser(null);
+                signOut(auth).catch(() => {});
+                return;
+              }
               if ("password" in parsed) {
                 delete parsed.password;
                 window.localStorage.setItem("vv_auth_session_user", JSON.stringify(parsed));
@@ -581,6 +598,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const realEmail = (currentUser.email || "").toLowerCase();
+      const inDemoMode =
+        isRbaDemoSandboxActive() || isRbaDemoLocked() || isRbaDemoHost() || tenantId === "rba-demo";
+      const e2eActive = import.meta.env.VITE_E2E_BYPASS_AUTH === "true" || isE2EBypassEnabled();
+
+      if (!inDemoMode && !e2eActive && !MAIN_ADMIN_ALLOWLIST.includes(realEmail)) {
+        if (typeof window !== "undefined") {
+          window.localStorage.removeItem("vv_auth_session_user");
+          window.sessionStorage.removeItem("vv_auth_session_user");
+        }
+        await signOut(auth).catch(() => {});
+        setPasswordUser(null);
+        setUser(null);
+        setLoading(false);
+        toast.error("Access restricted. Only authorized administrators can sign in.");
+        return;
+      }
+
       const realName =
         currentUser.displayName || (realEmail ? realEmail.split("@")[0] : "Academy Staff");
 
@@ -768,6 +802,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const authUser = cred.user;
 
       const realEmail = (authUser.email || "").toLowerCase();
+      const inDemoMode =
+        isRbaDemoSandboxActive() ||
+        isRbaDemoLocked() ||
+        isRbaDemoHost() ||
+        getTenantSlug() === "rba-demo";
+      const e2eActive = import.meta.env.VITE_E2E_BYPASS_AUTH === "true" || isE2EBypassEnabled();
+
+      if (!inDemoMode && !e2eActive && !MAIN_ADMIN_ALLOWLIST.includes(realEmail)) {
+        await signOut(auth).catch(() => {});
+        setUser(null);
+        setPasswordUser(null);
+        setLoading(false);
+        return {
+          success: false,
+          message: "Access restricted. Only authorized administrators can sign in.",
+        };
+      }
+
       const realName =
         authUser.displayName || (realEmail ? realEmail.split("@")[0] : "Academy Staff");
 
@@ -1163,6 +1215,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           message: `No registered account found for username '${rawInput}'. Please check your username or sign in with your full email address.`,
         };
       }
+    }
+
+    const inDemoMode =
+      isRbaDemoSandboxActive() || isRbaDemoLocked() || isRbaDemoHost() || tenantId === "rba-demo";
+    const e2eActive = import.meta.env.VITE_E2E_BYPASS_AUTH === "true" || isE2EBypassEnabled();
+
+    if (
+      !inDemoMode &&
+      !e2eActive &&
+      !MAIN_ADMIN_ALLOWLIST.includes(emailToAuth.trim().toLowerCase())
+    ) {
+      await signOut(auth).catch(() => {});
+      setUser(null);
+      setPasswordUser(null);
+      return {
+        success: false,
+        message: "Access restricted. Only authorized administrators can sign in.",
+      };
     }
 
     if (matched && matched.active === false) {

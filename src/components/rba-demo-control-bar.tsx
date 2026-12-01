@@ -87,6 +87,11 @@ export function RbaDemoControlBar() {
   const handleRoleSwitch = (nextKey: RbaDemoRoleKey) => {
     const nextMeta = RBA_DEMO_ROLES.find((r) => r.key === nextKey);
     if (!nextMeta) return;
+    try {
+      window.sessionStorage.setItem("vv_rba_demo_role_entered", "true");
+    } catch {
+      // ignore storage errors
+    }
     const nextBranch =
       nextMeta.role === "Branch Manager" || nextMeta.role === "Coach" || nextMeta.role === "Staff"
         ? activeBranch === "All"
@@ -179,7 +184,7 @@ export function RbaDemoControlBar() {
     <>
       <div
         data-testid="rba-demo-control-bar"
-        className="fixed bottom-3 right-3 z-[90] max-w-[calc(100vw-1.5rem)] font-sans"
+        className="fixed bottom-3 right-3 z-40 max-w-[calc(100vw-1.5rem)] font-sans"
       >
         {isCollapsed ? (
           <button
@@ -196,6 +201,12 @@ export function RbaDemoControlBar() {
               RBA Interactive Demo Mode
             </span>
             <span className="text-zinc-300">· {activeRoleMeta.title}</span>
+            <span
+              data-testid="rba-demo-expiry-badge"
+              className="border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
+            >
+              Demo active until 12/12/2026
+            </span>
             <ChevronUp className="h-3.5 w-3.5 text-zinc-400" />
           </button>
         ) : (
@@ -215,6 +226,12 @@ export function RbaDemoControlBar() {
                     </span>
                     <span className="border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
                       tenant: rba-demo
+                    </span>
+                    <span
+                      data-testid="rba-demo-expiry-badge"
+                      className="border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
+                    >
+                      Demo active until 12/12/2026
                     </span>
                   </div>
                   <p className="mt-0.5 text-[11px] text-zinc-400">

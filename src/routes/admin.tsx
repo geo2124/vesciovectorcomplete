@@ -69,7 +69,7 @@ function AdminConsole() {
   const navigate = useNavigate();
   const { db, tenantId: activeTenantSlug } = useDB();
   const { clients, tickets, auditLogs, persist, persistTicket, persistAuditLog } = useClients();
-  const { user: authUser, passwordUser, loading } = useAuth();
+  const { user: authUser, passwordUser, isDemoLocked, loading } = useAuth();
   const currentUser = useTenantUser();
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
@@ -98,14 +98,18 @@ function AdminConsole() {
     currentUser?.email ||
     ""
   ).toLowerCase();
-  const isPlatformOwner = isMasterOwner(authUser?.email || currentUser?.email);
+  const isPlatformOwner = !isDemoLocked && isMasterOwner(authUser?.email || currentUser?.email);
   const canChangePlayersLimit = isPlatformOwner;
 
   useEffect(() => {
-    if (!loading && !isPlatformOwner) {
-      navigate({ to: "/" });
+    if (isDemoLocked) {
+      navigate({ to: "/demo-rba", replace: true });
+      return;
     }
-  }, [loading, isPlatformOwner, navigate]);
+    if (!loading && !isPlatformOwner) {
+      navigate({ to: "/", replace: true });
+    }
+  }, [isDemoLocked, loading, isPlatformOwner, navigate]);
 
   if (loading && !currentUser && !authUser && !passwordUser) {
     return null;

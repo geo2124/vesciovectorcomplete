@@ -214,9 +214,11 @@ function RootShell({ children }: { children: ReactNode }) {
                   }
                 }
 
-                if (window.location && window.location.pathname && window.location.pathname.indexOf("/demo-rba") === 0) {
+                var isRbaHost = window.location && window.location.hostname && window.location.hostname.toLowerCase() === "rbademo.vesciovector.ai.studio";
+                if (isRbaHost || (window.location && window.location.pathname && window.location.pathname.indexOf("/demo-rba") === 0)) {
                   window.sessionStorage.setItem("vv_rba_demo_locked", "true");
                   window.localStorage.setItem("vv_current_tenant", "rba-demo");
+                  window.localStorage.setItem("activeTenantSlug", "rba-demo");
                   window.localStorage.setItem("vv_rba_demo_active", "true");
                 }
 
@@ -244,21 +246,147 @@ function RootShell({ children }: { children: ReactNode }) {
   );
 }
 
-import { AuthProvider } from "@/lib/auth";
+import { AuthProvider, useAuth, isE2EBypassEnabled } from "@/lib/auth";
+import { auth } from "@/lib/firebase";
+import { signOut } from "firebase/auth";
+import { isRbaDemoExpired, isRbaDemoHost } from "@/lib/demo-config";
+import { setRbaDemoLocked } from "@/lib/utils";
 import { Toaster } from "@/components/ui/sonner";
 import { DevDiagnosticsPill } from "@/components/dev-diagnostics-pill";
 import { RbaDemoControlBar } from "@/components/rba-demo-control-bar";
 
-function RootComponent() {
-  const { queryClient } = Route.useRouteContext();
+export function RbaDemoExpiredLockScreen() {
+  return (
+    <div
+      data-testid="rba-demo-expired-lock-screen"
+      className="fixed inset-0 z-[9999] flex min-h-screen flex-col items-center justify-center bg-[#090A0F] px-6 py-12 text-center text-zinc-100"
+    >
+      <div className="mx-auto w-full max-w-lg border border-orange-500/35 bg-[#12141C] p-8 shadow-2xl">
+        <div className="mx-auto mb-4 inline-flex items-center gap-2 border border-orange-500/40 bg-orange-500/15 px-3 py-1 font-mono text-[11px] font-bold uppercase tracking-widest text-orange-300">
+          SANDBOX ACCESS EXPIRED
+        </div>
+        <h1 className="font-display text-2xl font-black tracking-tight text-white sm:text-3xl">
+          RBA Demo Period Ended (12/12/2026)
+        </h1>
+        <p className="mt-3 text-sm leading-relaxed text-zinc-300">
+          The scheduled evaluation period for the RBA Basketball Academy interactive sandbox
+          concluded on <span className="font-mono font-semibold text-white">12/12/2026</span>. All
+          demo routes, interactive role sessions, and sandbox data have been locked.
+        </p>
+        <div className="mt-6 border border-zinc-800 bg-[#090A0F]/80 p-4 text-left">
+          <div className="font-mono text-[10px] font-bold uppercase tracking-widest text-orange-400">
+            Vescio Vector · Enterprise Contact Notice
+          </div>
+          <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+            To extend your evaluation window, transition to a dedicated production tenant, or
+            request an updated executive walkthrough, please contact Vescio Vector platform
+            administration at{" "}
+            <a
+              href="mailto:geogo3@gmail.com"
+              className="font-mono font-semibold text-orange-300 underline underline-offset-2 hover:text-orange-200"
+            >
+              geogo3@gmail.com
+            </a>
+            .
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DemoHostAndExpirationGate({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const { isDemoLocked, passwordUser, tenantId } = useAuth();
+
+  const onDemoHost = isRbaDemoHost();
+  const demoLocked = isDemoLocked || isRbaDemoLocked() || onDemoHost;
+  const e2eBypass = import.meta.env.VITE_E2E_BYPASS_AUTH === "true" || isE2EBypassEnabled();
+  const demoExpired =
+    !e2eBypass && (demoLocked || pathname.startsWith("/demo-rba")) && isRbaDemoExpired();
 
   useEffect(() => {
-    if (isRbaDemoLocked() && (pathname === "/login" || pathname === "/register")) {
-      navigate({ to: "/demo-rba", replace: true });
+    if (onDemoHost) {
+      setRbaDemoLocked(true);
     }
-  }, [pathname, navigate]);
+  }, [onDemoHost]);
+
+  useEffect(() => {
+    if (!demoExpired) return;
+    try {
+      window.localStorage.removeItem("vv_auth_session_user");
+      window.sessionStorage.removeItem("vv_auth_session_user");
+      window.localStorage.removeItem("vv_rba_demo_active");
+    } catch {
+      // ignore storage errors
+    }
+    if (auth?.currentUser) {
+      signOut(auth).catch(() => {});
+    }
+  }, [demoExpired]);
+
+  const isDemoJailedBlockedPath =
+    demoLocked && (pathname === "/login" || pathname === "/register" || pathname === "/admin");
+
+  useEffect(() => {
+    if (demoExpired) return;
+
+    if (isDemoJailedBlockedPath) {
+      navigate({ to: "/demo-rba", replace: true });
+      return;
+    }
+
+    if (!demoLocked && pathname === "/register") {
+      navigate({ to: "/", replace: true });
+      return;
+    }
+
+    if (onDemoHost) {
+      const roleEnteredInSession =
+        typeof window !== "undefined" &&
+        window.sessionStorage.getItem("vv_rba_demo_role_entered") === "true" &&
+        Boolean(passwordUser && tenantId === "rba-demo");
+
+      if (
+        pathname === "/login" ||
+        pathname === "/register" ||
+        pathname === "/admin" ||
+        pathname === "/setup" ||
+        (pathname === "/" && !roleEnteredInSession)
+      ) {
+        navigate({ to: "/demo-rba", replace: true });
+      }
+    }
+  }, [
+    demoExpired,
+    demoLocked,
+    isDemoJailedBlockedPath,
+    onDemoHost,
+    pathname,
+    passwordUser,
+    tenantId,
+    navigate,
+  ]);
+
+  if (demoExpired) {
+    return <RbaDemoExpiredLockScreen />;
+  }
+
+  if (isDemoJailedBlockedPath) {
+    return null;
+  }
+
+  return (
+    <>
+      {children}
+      <RbaDemoControlBar />
+    </>
+  );
+}
+
+function RootComponent() {
+  const { queryClient } = Route.useRouteContext();
 
   useEffect(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
@@ -286,9 +414,10 @@ function RootComponent() {
         <AuthProvider>
           <DataProvider>
             <AppearanceSync />
-            {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-            <Outlet />
-            <RbaDemoControlBar />
+            <DemoHostAndExpirationGate>
+              {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+              <Outlet />
+            </DemoHostAndExpirationGate>
             <DevDiagnosticsPill />
             <Toaster />
           </DataProvider>
