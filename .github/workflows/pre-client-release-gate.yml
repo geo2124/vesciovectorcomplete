@@ -2,6 +2,12 @@ name: Pre-Client Release Gate (Full Audit)
 
 on:
   workflow_dispatch:
+    inputs:
+      live_staging_url:
+        description: "Optional: Full https://... staging URL to run live zero-bypass Firebase smoke test"
+        required: false
+        default: ""
+        type: string
   schedule:
     - cron: "0 2 * * *"
 
@@ -66,7 +72,7 @@ jobs:
         run: npm run test:rules
 
   e2e-full-flows:
-    name: "3. Full Playwright E2E Suite (Core, RBAC, Coach Portal & RBA Demo Audit)"
+    name: "3. Full Playwright E2E Suite (Core, RBAC, Coach Portal, RBA Demo & Zero-Manual Full System)"
     needs: [typecheck-build-unit]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -89,7 +95,7 @@ jobs:
       - name: Install Playwright Chromium & system dependencies
         run: npx playwright install --with-deps chromium
 
-      - name: Run complete Playwright E2E test suite
+      - name: Run complete Playwright E2E test suite (including zero-manual-full-system.spec.ts)
         run: npx playwright test --trace=retain-on-failure
 
       - name: Upload Playwright HTML Report
@@ -108,9 +114,43 @@ jobs:
           path: test-results/
           retention-days: 14
 
+  live-staging-smoke:
+    name: "3b. Live Staging URL Zero-Bypass Smoke Test"
+    needs: [typecheck-build-unit, firestore-security-rules, e2e-full-flows]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.live_staging_url != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI: "true"
+      LIVE_STAGING_URL: ${{ inputs.live_staging_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Install dependencies (clean CI)
+        run: npm ci --legacy-peer-deps
+
+      - name: Install Playwright Chromium & system dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Execute Live Staging Smoke Test against deployed URL
+        run: npx playwright test e2e/live-staging-smoke.spec.ts --trace=retain-on-failure
+
   release-verdict:
     name: "4. Pre-Client Release Gate Verdict"
-    needs: [typecheck-build-unit, firestore-security-rules, e2e-full-flows]
+    needs: [typecheck-build-unit, firestore-security-rules, e2e-full-flows, live-staging-smoke]
+    if: |
+      always() &&
+      needs.typecheck-build-unit.result == 'success' &&
+      needs.firestore-security-rules.result == 'success' &&
+      needs.e2e-full-flows.result == 'success' &&
+      (needs.live-staging-smoke.result == 'success' || needs.live-staging-smoke.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -125,7 +165,8 @@ jobs:
             echo "| :--- | :--- | :--- |"
             echo "| **1. Typecheck, Build & Unit** | \`tsc --noEmit\`, \`npm run build\`, \`vitest run\` (including \`accounting-invariants.test.ts\`) | **PASSED** |"
             echo "| **2. Firestore Security Rules** | Multi-tenant isolation, RBAC privilege blocks & \`rba-demo\` anonymous jail boundaries (\`npm run test:rules\`) | **PASSED** |"
-            echo "| **3. Full Playwright E2E Flows** | Core ERP, Full RBAC Matrix, Coach Portal & Standalone \`/demo-rba\` Desktop/Mobile Audit | **PASSED** |"
+            echo "| **3. Full Playwright E2E Flows** | Core ERP, Full RBAC Matrix, Coach Portal, \`/demo-rba\` & Zero-Manual Full System Audit | **PASSED** |"
+            echo "| **3b. Live Staging Smoke Test** | Live \`/demo-rba\` URL without auth bypass (\`${{ inputs.live_staging_url || 'Not requested' }}\`) | **${{ needs.live-staging-smoke.result == 'success' && 'PASSED' || 'SKIPPED (No URL provided)' }}** |"
             echo ""
             echo "### Verdict: **CLEARED FOR RBA STAGING DEMO HANDOFF**"
           } >> "$GITHUB_STEP_SUMMARY"
