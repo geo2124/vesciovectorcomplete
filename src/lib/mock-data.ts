@@ -295,6 +295,8 @@ export type Player = {
   category: string;
   teams: string[];
   team?: string | undefined;
+  teamIds?: string[] | undefined;
+  teamId?: string | undefined;
   branch: string;
   parent: string; // Primary guardian (Guardian 1)
   parentName?: string | undefined;
@@ -571,6 +573,7 @@ export type SessionItem = {
   rateOverwritten?: boolean | undefined;
   rateOverwrittenBy?: string | undefined;
   team?: string | undefined;
+  teamId?: string | undefined;
   teamA?: string | undefined;
   teamB?: string | undefined;
   gameType?: string | undefined;

@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 import {
   evaluateTeamEligibilityForDob,
+  syncPlayerTeamFields,
+  playerMatchesTeam,
+  playerMatchesSessionTeam,
+  matchesPlayerSearchQuery,
   defaultAgeCategoryRules,
   type Team,
 } from "../lib/data-store";
@@ -139,5 +143,63 @@ describe("evaluateTeamEligibilityForDob", () => {
     );
     expect(femaleOnMixed.eligible).toBe(true);
     expect(maleOnMixed.eligible).toBe(true);
+  });
+});
+
+describe("multi-team player assignment & search helpers", () => {
+  const allTeams = [
+    makeTeam({ id: "t-u12-a", name: "U-12 Red", category: "U-12" }),
+    makeTeam({ id: "t-u12-b", name: "U-12 Blue", category: "U-12" }),
+    makeTeam({ id: "t-u14-el", name: "U-14 Elite", category: "U-14", allowYoungerPlayers: true }),
+  ];
+
+  it("syncs teams, team, teamIds, and teamId cleanly across multi-team assignments", () => {
+    const synced = syncPlayerTeamFields(["U-12 Red", "U-14 Elite"], allTeams);
+    expect(synced.teams).toEqual(["U-12 Red", "U-14 Elite"]);
+    expect(synced.team).toBe("U-12 Red");
+    expect(synced.teamIds).toEqual(["t-u12-a", "t-u14-el"]);
+    expect(synced.teamId).toBe("t-u12-a");
+  });
+
+  it("matches players on multiple teams via teamIds, teamId, or team names in sessions and rosters", () => {
+    const multiTeamPlayer = {
+      teams: ["U-12 Red", "U-14 Elite"],
+      team: "U-12 Red",
+      teamIds: ["t-u12-a", "t-u14-el"],
+      teamId: "t-u12-a",
+    };
+
+    expect(playerMatchesTeam(multiTeamPlayer, { id: "t-u14-el", name: "U-14 Elite" })).toBe(true);
+    expect(playerMatchesTeam(multiTeamPlayer, { id: "t-u12-b", name: "U-12 Blue" })).toBe(false);
+
+    // Matches session by teamId even if team name is omitted
+    expect(
+      playerMatchesSessionTeam(multiTeamPlayer, { team: "", teamId: "t-u14-el" }, allTeams),
+    ).toBe(true);
+
+    // Matches session by team name
+    expect(
+      playerMatchesSessionTeam(
+        { teams: [], teamIds: ["t-u12-a"], teamId: "t-u12-a" },
+        { team: "U-12 Red" },
+        allTeams,
+      ),
+    ).toBe(true);
+  });
+
+  it("searches players by first name, last name, full name, or phone ignoring formatting", () => {
+    const player = {
+      name: "Karim Al-Mansour",
+      phone: "+961 70-123 456",
+      parentPhone: "(03) 987-654",
+    };
+
+    expect(matchesPlayerSearchQuery(player, "Karim")).toBe(true);
+    expect(matchesPlayerSearchQuery(player, "mansour")).toBe(true);
+    expect(matchesPlayerSearchQuery(player, "karim al")).toBe(true);
+    expect(matchesPlayerSearchQuery(player, "70123456")).toBe(true);
+    expect(matchesPlayerSearchQuery(player, "03-987-654")).toBe(true);
+    expect(matchesPlayerSearchQuery(player, "999999")).toBe(false);
+    expect(matchesPlayerSearchQuery(player, "Ziad")).toBe(false);
   });
 });

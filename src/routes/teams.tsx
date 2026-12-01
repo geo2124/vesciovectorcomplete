@@ -30,6 +30,9 @@ import {
   defaultAgeCategoryRules,
   calculatePlayerAgeFromDob,
   evaluateTeamEligibilityForDob,
+  syncPlayerTeamFields,
+  playerMatchesTeam,
+  matchesPlayerSearchQuery,
   formatAgeDate,
   coachMatchesBranch,
   getCoachBranches,
@@ -202,6 +205,7 @@ function TeamsPage() {
   const [form, setForm] = useState<Omit<Team, "id">>(blank);
   const [roster, setRoster] = useState<Team | null>(null);
   const [rosterSearch, setRosterSearch] = useState("");
+  const [quickAddSearch, setQuickAddSearch] = useState("");
   const [showAllIneligibleInRoster, setShowAllIneligibleInRoster] = useState(false);
   const [whatsAppTeam, setWhatsAppTeam] = useState<Team | null>(null);
   const [allTeamsWhatsAppOpen, setAllTeamsWhatsAppOpen] = useState(false);
@@ -221,7 +225,7 @@ function TeamsPage() {
   const losses = accessibleTeams.reduce((a, t) => a + t.losses, 0);
 
   function rosterOf(team: Team) {
-    return players.filter((p) => p.teams && p.teams.includes(team.name));
+    return players.filter((p) => playerMatchesTeam(p, team));
   }
 
   function exportTeamCSV(team: Team, teamPlayers: Player[]) {
@@ -1229,6 +1233,7 @@ function TeamsPage() {
         onClose={() => {
           setRoster(null);
           setRosterSearch("");
+          setQuickAddSearch("");
           setShowAllIneligibleInRoster(false);
         }}
         wide
@@ -1248,19 +1253,25 @@ function TeamsPage() {
 
           const needle = rosterSearch.trim().toLowerCase();
           const unassignedPlayers = accessiblePlayers.filter(
-            (p) => !(p.teams && p.teams.includes(activeTeam.name)),
+            (p) => !playerMatchesTeam(p, activeTeam),
           );
+
+          const quickAddQuery = quickAddSearch.trim();
+          const quickAddMatches = quickAddQuery
+            ? unassignedPlayers.filter((p) => matchesPlayerSearchQuery(p, quickAddQuery))
+            : [];
 
           const evaluatedUnassigned = unassignedPlayers
             .map((p) => ({
               player: p,
-              eligibility: evaluateTeamEligibilityForDob(p.dob, activeTeam, rules),
+              eligibility: evaluateTeamEligibilityForDob(p.dob, activeTeam, rules, p.gender),
               ageInfo: calculatePlayerAgeFromDob(p.dob),
             }))
             .filter(
               ({ player, eligibility }) =>
                 !needle ||
-                [player.name, player.category, player.branch, eligibility.badgeLabel, player.dob]
+                matchesPlayerSearchQuery(player, needle) ||
+                [player.category, player.branch, eligibility.badgeLabel, player.dob]
                   .join(" ")
                   .toLowerCase()
                   .includes(needle),
@@ -1284,16 +1295,25 @@ function TeamsPage() {
           );
 
           const assignPlayerToTeam = (p: Player, badgeLabel?: string) => {
-            const nextTeams = [
-              ...(p.teams || []).filter((t) => t !== activeTeam.name),
+            const currentSynced = syncPlayerTeamFields(
+              p.teams || [],
+              teams,
+              p.teamIds || (p.teamId ? [p.teamId] : []),
+            );
+            const nextTeamNames = [
+              ...currentSynced.teams.filter(
+                (t) => t.toLowerCase() !== activeTeam.name.toLowerCase(),
+              ),
               activeTeam.name,
             ];
+            const nextExplicitIds = Array.from(new Set([...currentSynced.teamIds, activeTeam.id]));
+            const nextSynced = syncPlayerTeamFields(nextTeamNames, teams, nextExplicitIds);
             const defaultFee = activeTeam.monthlyFee || p.fee || 85;
             const nextTeamFees = {
               ...(p.teamFees || {}),
               ...(p.teamFees?.[activeTeam.name] !== undefined
                 ? {}
-                : { [activeTeam.name]: defaultFee }),
+                : { [activeTeam.name]: p.isScholarship ? 0 : defaultFee }),
             };
             update((d) => ({
               ...d,
@@ -1301,25 +1321,41 @@ function TeamsPage() {
                 x.id === p.id
                   ? {
                       ...x,
-                      teams: nextTeams,
+                      teams: nextSynced.teams,
+                      team: nextSynced.team,
+                      teamIds: nextSynced.teamIds,
+                      teamId: nextSynced.teamId,
                       teamFees: nextTeamFees,
                     }
                   : x,
               ),
             }));
             toast.success(
-              `Assigned ${p.name} to ${activeTeam.name}${badgeLabel ? ` (${badgeLabel})` : ""}.`,
+              `Added ${p.name} to ${activeTeam.name}${badgeLabel ? ` (${badgeLabel})` : ""}.`,
             );
           };
 
           const removePlayerFromTeam = (p: Player) => {
+            const currentSynced = syncPlayerTeamFields(
+              p.teams || [],
+              teams,
+              p.teamIds || (p.teamId ? [p.teamId] : []),
+            );
+            const nextTeamNames = currentSynced.teams.filter(
+              (t) => t.toLowerCase() !== activeTeam.name.toLowerCase(),
+            );
+            const nextExplicitIds = currentSynced.teamIds.filter((id) => id !== activeTeam.id);
+            const nextSynced = syncPlayerTeamFields(nextTeamNames, teams, nextExplicitIds);
             update((d) => ({
               ...d,
               players: d.players.map((x) =>
                 x.id === p.id
                   ? {
                       ...x,
-                      teams: (x.teams || []).filter((t) => t !== activeTeam.name),
+                      teams: nextSynced.teams,
+                      team: nextSynced.team,
+                      teamIds: nextSynced.teamIds,
+                      teamId: nextSynced.teamId,
                     }
                   : x,
               ),
@@ -1444,6 +1480,86 @@ function TeamsPage() {
               </div>
 
               <div className="max-h-[62vh] overflow-y-auto p-4 space-y-5">
+                {/* Section 0: Quick Add Player to Team (Direct Name/Phone Search) */}
+                <div
+                  data-testid="team-quick-add-player"
+                  className="rounded-lg border border-court-500/30 bg-ink-900/70 p-3.5 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-court-300">
+                      Quick Add Player to Team
+                    </span>
+                    <span className="font-mono text-[10px] text-ink-400">
+                      Appends {activeTeam.name} without removing existing team assignments
+                    </span>
+                  </div>
+                  <Input
+                    value={quickAddSearch}
+                    onChange={setQuickAddSearch}
+                    placeholder="Search player by first name, last name, or phone..."
+                  />
+                  {quickAddQuery && (
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto pt-1">
+                      {quickAddMatches.length === 0 ? (
+                        <div className="rounded-md bg-ink-950/60 p-2.5 text-center font-mono text-[11px] text-ink-400 ring-1 ring-ink-800">
+                          No unassigned players matching "{quickAddQuery}".
+                        </div>
+                      ) : (
+                        quickAddMatches.slice(0, 12).map((p) => {
+                          const phoneDisplay =
+                            p.phone || p.parentPhone || p.guardianPhone || "No phone";
+                          const evalRes = evaluateTeamEligibilityForDob(
+                            p.dob,
+                            activeTeam,
+                            rules,
+                            p.gender,
+                          );
+                          return (
+                            <div
+                              key={p.id}
+                              className="flex items-center justify-between gap-3 rounded-md bg-ink-850 px-3 py-2 ring-1 ring-ink-700"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-sm font-medium text-ink-100">{p.name}</span>
+                                  {evalRes.matchType === "exact" && (
+                                    <span className="rounded bg-good/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-good ring-1 ring-good/30">
+                                      Exact Match
+                                    </span>
+                                  )}
+                                  {evalRes.matchType === "younger" && (
+                                    <span className="rounded bg-court-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-court-300 ring-1 ring-court-500/40">
+                                      Play-Up Eligible
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-mono text-[10px] text-ink-400 mt-0.5">
+                                  {phoneDisplay} · Cat: {p.category || "—"}
+                                  {p.teams && p.teams.length > 0
+                                    ? ` · Other teams: ${p.teams.join(", ")}`
+                                    : " · Unassigned"}
+                                </div>
+                              </div>
+                              <Button
+                                size="xs"
+                                variant="primary"
+                                onClick={() => {
+                                  assignPlayerToTeam(
+                                    p,
+                                    evalRes.eligible ? evalRes.badgeLabel : undefined,
+                                  );
+                                }}
+                              >
+                                + Add to Team
+                              </Button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 {/* Section 1: Current Team Roster */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -1453,14 +1569,22 @@ function TeamsPage() {
                   </div>
                   {r.length === 0 ? (
                     <div className="rounded-md bg-ink-900/50 p-3 text-center font-mono text-xs text-ink-400 ring-1 ring-ink-800">
-                      No players assigned to {activeTeam.name} yet. Select from Available Eligible
-                      Players below.
+                      No players assigned to {activeTeam.name} yet. Search above or select from
+                      Available Eligible Players below.
                     </div>
                   ) : (
                     <div className="space-y-1.5">
                       {r.map((p) => {
-                        const evalRes = evaluateTeamEligibilityForDob(p.dob, activeTeam, rules);
+                        const evalRes = evaluateTeamEligibilityForDob(
+                          p.dob,
+                          activeTeam,
+                          rules,
+                          p.gender,
+                        );
                         const ageInfo = calculatePlayerAgeFromDob(p.dob);
+                        const otherTeams = (p.teams || []).filter(
+                          (tn) => tn.toLowerCase() !== activeTeam.name.toLowerCase(),
+                        );
                         return (
                           <div
                             key={p.id}
@@ -1494,6 +1618,9 @@ function TeamsPage() {
                                 {ageInfo ? `${ageInfo.formattedSummary} · ` : ""}
                                 {p.dob ? `DOB: ${formatAgeDate(p.dob)} · ` : "No DOB · "}
                                 Cat: {p.category} · {p.branch || "—"}
+                                {otherTeams.length > 0
+                                  ? ` · Also on: ${otherTeams.join(", ")}`
+                                  : ""}
                               </div>
                             </div>
                             <Button

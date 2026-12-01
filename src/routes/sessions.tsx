@@ -34,6 +34,7 @@ import {
   calculateSessionCourtRentalCost,
   calculateSessionTotalCostSummary,
   checkCourtScheduleConflict,
+  playerMatchesSessionTeam,
   type CourtAllocationType,
 } from "@/lib/data-store";
 import { useAuth } from "@/lib/auth";
@@ -659,16 +660,18 @@ function SessionsPage() {
 
   const roster = useMemo(() => {
     if (!attendFor) return [];
+    const hasTargetTeam = Boolean(
+      attendFor.teamId ||
+      attendFor.team?.trim() ||
+      attendFor.teamA?.trim() ||
+      attendFor.teamB?.trim(),
+    );
     const base = (rawPlayers || []).filter((p) => {
       if (attendFor.branch && p.branch && p.branch !== attendFor.branch) {
         return false;
       }
-      const targetTeams = [attendFor.team, attendFor.teamA, attendFor.teamB].filter(
-        (t): t is string => Boolean(t && t.trim()),
-      );
-      if (targetTeams.length > 0) {
-        const pTeams = p.teams || [];
-        return targetTeams.some((teamName) => pTeams.includes(teamName));
+      if (hasTargetTeam) {
+        return playerMatchesSessionTeam(p, attendFor, db.teams || []);
       }
       return true;
     });
@@ -676,7 +679,7 @@ function SessionsPage() {
       return [scannedPlayer, ...base];
     }
     return base;
-  }, [attendFor, rawPlayers, scannedPlayer]);
+  }, [attendFor, rawPlayers, db.teams, scannedPlayer]);
   const presentCount = Object.values(attendanceRecords).filter(
     (status) => status === "Present",
   ).length;

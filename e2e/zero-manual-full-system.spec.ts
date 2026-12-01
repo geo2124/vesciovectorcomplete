@@ -4,6 +4,7 @@ interface GuardReport {
   pageErrors: string[];
   consoleErrors: string[];
   networkErrors: string[];
+  ignoreExpected404: boolean;
 }
 
 function attachZeroToleranceGuards(page: Page): GuardReport {
@@ -11,6 +12,7 @@ function attachZeroToleranceGuards(page: Page): GuardReport {
     pageErrors: [],
     consoleErrors: [],
     networkErrors: [],
+    ignoreExpected404: false,
   };
 
   page.on("pageerror", (err) => {
@@ -28,6 +30,12 @@ function attachZeroToleranceGuards(page: Page): GuardReport {
     ) {
       return;
     }
+    if (
+      report.ignoreExpected404 &&
+      /Failed to load resource: the server responded with a status of 404/i.test(text)
+    ) {
+      return;
+    }
     report.consoleErrors.push(text);
   });
 
@@ -35,9 +43,9 @@ function attachZeroToleranceGuards(page: Page): GuardReport {
     const url = res.url();
     const status = res.status();
     if (status >= 400 && (url.includes("localhost") || url.includes("127.0.0.1"))) {
-      if (!url.includes("favicon")) {
-        report.networkErrors.push(`${status} ${url}`);
-      }
+      if (url.includes("favicon")) return;
+      if (report.ignoreExpected404 && status === 404) return;
+      report.networkErrors.push(`${status} ${url}`);
     }
   });
 
@@ -453,11 +461,18 @@ test.describe("Zero-Manual Full System Verification — All Portals, All Forms &
     });
     await assertNoPageOverflow();
 
+    // Assert zero errors across launcher & mobile coach portal before intentional escape-route probes
+    assertZeroErrors(guard);
+
     // Verify Demo Jail prevents escaping to /login, /register, or /admin
+    // Ignore expected 404 responses on intentional escape routes before client-side Demo Jail redirects
+    // while continuing to fail immediately on any uncaught pageerror or 5xx server error.
+    guard.ignoreExpected404 = true;
     for (const escapeRoute of ["/login", "/register", "/admin"]) {
       await page.goto(escapeRoute, { waitUntil: "domcontentloaded" });
       await expect(page).toHaveURL(/\/demo-rba/, { timeout: 15000 });
     }
+    guard.ignoreExpected404 = false;
 
     assertZeroErrors(guard);
   });

@@ -1354,6 +1354,151 @@ export function evaluateTeamEligibilityForDob(
   };
 }
 
+/**
+ * Keeps `teams`, `team`, `teamIds`, and `teamId` in lockstep on a Player record
+ * for full backwards compatibility while enabling multi-team assignment.
+ */
+export function syncPlayerTeamFields(
+  teamNames: string[],
+  allTeams: Pick<Team, "id" | "name">[],
+  explicitTeamIds?: string[],
+): {
+  teams: string[];
+  team?: string;
+  teamIds: string[];
+  teamId?: string;
+} {
+  const cleanNames = Array.from(
+    new Set((teamNames || []).map((n) => (typeof n === "string" ? n.trim() : "")).filter(Boolean)),
+  );
+  const idSet = new Set<string>();
+  const nameSet = new Set<string>(cleanNames);
+
+  for (const name of cleanNames) {
+    const matched = (allTeams || []).find(
+      (t) => t.name.trim().toLowerCase() === name.toLowerCase(),
+    );
+    if (matched?.id) {
+      idSet.add(matched.id);
+    }
+  }
+
+  for (const rawId of explicitTeamIds || []) {
+    const id = typeof rawId === "string" ? rawId.trim() : "";
+    if (!id) continue;
+    const matched = (allTeams || []).find((t) => t.id === id);
+    if (matched) {
+      if (
+        cleanNames.length === 0 ||
+        cleanNames.some((n) => n.toLowerCase() === matched.name.trim().toLowerCase())
+      ) {
+        idSet.add(matched.id);
+        nameSet.add(matched.name);
+      }
+    } else if (cleanNames.length === 0) {
+      idSet.add(id);
+    }
+  }
+
+  const finalTeams = Array.from(nameSet);
+  const finalTeamIds = Array.from(idSet);
+  return {
+    teams: finalTeams,
+    ...(finalTeams[0] ? { team: finalTeams[0] } : { team: undefined }),
+    teamIds: finalTeamIds,
+    ...(finalTeamIds[0] ? { teamId: finalTeamIds[0] } : { teamId: undefined }),
+  };
+}
+
+/**
+ * Checks if a player belongs to a specific team by `teamIds`, `teamId`, `teams`, or `team`.
+ */
+export function playerMatchesTeam(
+  player: Pick<Player, "teams" | "team" | "teamIds" | "teamId">,
+  team: Pick<Team, "id" | "name">,
+): boolean {
+  if (!player || !team) return false;
+  if (team.id) {
+    if (Array.isArray(player.teamIds) && player.teamIds.includes(team.id)) return true;
+    if (player.teamId && player.teamId === team.id) return true;
+  }
+  const targetLower = (team.name || "").trim().toLowerCase();
+  if (!targetLower) return false;
+  if (
+    Array.isArray(player.teams) &&
+    player.teams.some((tn) => (tn || "").trim().toLowerCase() === targetLower)
+  ) {
+    return true;
+  }
+  if (player.team && player.team.trim().toLowerCase() === targetLower) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Checks if a player belongs to a session's target team(s) using `teamIds`/`teamId`
+ * as well as legacy team name fields (`team`, `teamA`, `teamB`).
+ */
+export function playerMatchesSessionTeam(
+  player: Pick<Player, "teams" | "team" | "teamIds" | "teamId">,
+  session: Pick<SessionItem, "team" | "teamId" | "teamA" | "teamB">,
+  allTeams: Pick<Team, "id" | "name">[] = [],
+): boolean {
+  if (!player || !session) return false;
+  if (session.teamId) {
+    if (Array.isArray(player.teamIds) && player.teamIds.includes(session.teamId)) return true;
+    if (player.teamId && player.teamId === session.teamId) return true;
+    const matchedById = allTeams.find((t) => t.id === session.teamId);
+    if (matchedById && playerMatchesTeam(player, matchedById)) return true;
+  }
+  const targetNames = [session.team, session.teamA, session.teamB]
+    .map((t) => (typeof t === "string" ? t.trim() : ""))
+    .filter(Boolean);
+  for (const teamName of targetNames) {
+    const matchedTeam = allTeams.find(
+      (t) => t.name.trim().toLowerCase() === teamName.toLowerCase(),
+    );
+    if (matchedTeam && playerMatchesTeam(player, matchedTeam)) return true;
+    if (playerMatchesTeam(player, { id: "", name: teamName })) return true;
+  }
+  return false;
+}
+
+/**
+ * Real-time search filter for players matching first name, last name, full name,
+ * or any phone number (ignoring spaces, dashes, parentheses, and plus signs).
+ */
+export function matchesPlayerSearchQuery(
+  player: Pick<Player, "name" | "phone" | "parentPhone" | "guardianPhone" | "guardian2Phone">,
+  query: string,
+): boolean {
+  const trimmed = (query || "").trim();
+  if (!trimmed) return true;
+  const lower = trimmed.toLowerCase();
+  const fullName = (player.name || "").trim().toLowerCase();
+  if (fullName.includes(lower)) return true;
+
+  const nameTokens = fullName.split(/\s+/).filter(Boolean);
+  const queryTokens = lower.split(/\s+/).filter(Boolean);
+  if (
+    queryTokens.length > 0 &&
+    queryTokens.every((qt) => nameTokens.some((nt) => nt.includes(qt)))
+  ) {
+    return true;
+  }
+
+  const digitsQuery = trimmed.replace(/\D/g, "");
+  if (digitsQuery.length > 0) {
+    const phones = [player.phone, player.parentPhone, player.guardianPhone, player.guardian2Phone];
+    if (phones.some((ph) => ph && ph.replace(/\D/g, "").includes(digitsQuery))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export const COURT_ALLOCATION_OPTIONS: CourtAllocationType[] = [
   "Full Court",
   "Half Court - HCA",

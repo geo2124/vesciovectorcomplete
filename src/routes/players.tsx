@@ -37,6 +37,8 @@ import {
   calculatePlayerAgeFromDob,
   resolveCategoryFromDob,
   evaluateTeamEligibilityForDob,
+  syncPlayerTeamFields,
+  playerMatchesTeam,
   formatAgeDate,
   findPlayerNextSession,
   getPlayerMonthlyPresentCount,
@@ -376,6 +378,7 @@ function PlayersPage() {
   const watchedInsuranceCompanyId = watch("insuranceCompanyId") || "";
   const watchedInsuranceFee = Number(watch("insuranceFee") || 0);
   const watchedDob = watch("dob");
+  const watchedGender = watch("gender");
   const watchedCategory = watch("category");
   const isDobMatrixMode = (db.academy?.assignmentMode || "direct") === "dob_matrix";
   const watchedAgeInfo = useMemo(() => calculatePlayerAgeFromDob(watchedDob), [watchedDob]);
@@ -587,7 +590,12 @@ function PlayersPage() {
     setFormDocuments(existingDocs);
     const { id: _id, ...rest } = p;
     const initialFees: Record<string, number> = { ...(p.teamFees || {}) };
-    const playerTeams = p.teams || [];
+    const syncedExisting = syncPlayerTeamFields(
+      p.teams || [],
+      rawTeams,
+      p.teamIds || (p.teamId ? [p.teamId] : []),
+    );
+    const playerTeams = syncedExisting.teams;
     if (playerTeams.length > 0) {
       playerTeams.forEach((t) => {
         if (initialFees[t] === undefined) {
@@ -601,6 +609,7 @@ function PlayersPage() {
     reset({
       ...blank,
       ...rest,
+      teams: playerTeams,
       teamFees: initialFees,
       isScholarship: Boolean(p.isScholarship),
       discountPercent: Number(p.discountPercent || 0),
@@ -635,11 +644,9 @@ function PlayersPage() {
       );
       return;
     }
-    const effectiveTeams = isDobMatrixMode
-      ? editing
-        ? editing.teams || []
-        : []
-      : data.teams || [];
+    const rawSelectedTeams = data.teams || [];
+    const syncedTeams = syncPlayerTeamFields(rawSelectedTeams, rawTeams);
+    const effectiveTeams = syncedTeams.teams;
     if (!isDobMatrixMode && effectiveTeams.length === 0 && teams.length > 0) {
       toast.error("At least one team is required in Direct Assignment mode.");
       return;
@@ -802,6 +809,9 @@ function PlayersPage() {
       dob: data.dob,
       category: effectiveCategory,
       teams: effectiveTeams,
+      ...(syncedTeams.team ? { team: syncedTeams.team } : {}),
+      teamIds: syncedTeams.teamIds,
+      ...(syncedTeams.teamId ? { teamId: syncedTeams.teamId } : {}),
       teamFees: finalTeamFees,
       branch: finalBranch,
       parent: data.parent,
@@ -1688,8 +1698,9 @@ function PlayersPage() {
                         detail.dob,
                         teamObj,
                         db.ageCategoryRules,
+                        detail.gender,
                       ),
-                      isAssigned: Boolean(detail.teams && detail.teams.includes(teamObj.name)),
+                      isAssigned: playerMatchesTeam(detail, teamObj),
                     }))
                     .filter((item) => item.eligibility.eligible || item.isAssigned)
                     .sort((a, b) => {
@@ -1709,16 +1720,26 @@ function PlayersPage() {
                     mode: "add" | "transfer" | "remove",
                     badgeLabel?: string,
                   ) => {
-                    const currentTeams = detail.teams || [];
+                    const currentSynced = syncPlayerTeamFields(
+                      detail.teams || [],
+                      rawTeams,
+                      detail.teamIds || (detail.teamId ? [detail.teamId] : []),
+                    );
+                    const currentTeams = currentSynced.teams;
                     let nextTeams: string[];
+                    let nextExplicitIds: string[] = [];
                     const nextTeamFees: Record<string, number> = { ...(detail.teamFees || {}) };
                     const defaultTeamFee = targetTeam.monthlyFee || detail.fee || 85;
 
                     if (mode === "remove") {
-                      nextTeams = currentTeams.filter((tn) => tn !== targetTeam.name);
+                      nextTeams = currentTeams.filter(
+                        (tn) => tn.toLowerCase() !== targetTeam.name.toLowerCase(),
+                      );
+                      nextExplicitIds = currentSynced.teamIds.filter((id) => id !== targetTeam.id);
                       delete nextTeamFees[targetTeam.name];
                     } else if (mode === "transfer") {
                       nextTeams = [targetTeam.name];
+                      nextExplicitIds = [targetTeam.id];
                       Object.keys(nextTeamFees).forEach((k) => {
                         if (k !== targetTeam.name) delete nextTeamFees[k];
                       });
@@ -1726,20 +1747,27 @@ function PlayersPage() {
                         nextTeamFees[targetTeam.name] = detail.isScholarship ? 0 : defaultTeamFee;
                       }
                     } else {
-                      nextTeams = currentTeams.includes(targetTeam.name)
+                      nextTeams = currentTeams.some(
+                        (tn) => tn.toLowerCase() === targetTeam.name.toLowerCase(),
+                      )
                         ? currentTeams
                         : [...currentTeams, targetTeam.name];
+                      nextExplicitIds = Array.from(
+                        new Set([...currentSynced.teamIds, targetTeam.id]),
+                      );
                       if (nextTeamFees[targetTeam.name] === undefined) {
                         nextTeamFees[targetTeam.name] = detail.isScholarship ? 0 : defaultTeamFee;
                       }
                     }
+
+                    const nextSynced = syncPlayerTeamFields(nextTeams, rawTeams, nextExplicitIds);
 
                     const updatedFee = detail.isScholarship
                       ? 0
                       : calculatePlayerMonthlyFee(
                           {
                             ...detail,
-                            teams: nextTeams,
+                            teams: nextSynced.teams,
                             teamFees: nextTeamFees,
                           },
                           rawTeams,
@@ -1752,7 +1780,10 @@ function PlayersPage() {
                         x.id === detail.id
                           ? {
                               ...x,
-                              teams: nextTeams,
+                              teams: nextSynced.teams,
+                              team: nextSynced.team,
+                              teamIds: nextSynced.teamIds,
+                              teamId: nextSynced.teamId,
                               teamFees: nextTeamFees,
                               fee: updatedFee,
                             }
@@ -2999,31 +3030,194 @@ function PlayersPage() {
             )}
           />
           {isDobMatrixMode ? (
-            <div className="rounded-md bg-court-500/10 p-3 ring-1 ring-court-500/30 flex flex-col justify-between">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="font-mono text-[10px] font-bold uppercase text-court-300">
-                  Mode B · DOB / Age-Matrix Driven
-                </span>
-                {watchedDob && <CategoryBadge category={autoResolvedCategory} />}
-              </div>
-              <div className="mt-1 text-xs text-ink-100 font-medium">
-                {watchedAgeInfo ? (
-                  <span>
-                    Calculated: <strong>{watchedAgeInfo.exactAge} yrs old</strong> (Birth Year{" "}
-                    <strong>{watchedAgeInfo.birthYear}</strong>) →{" "}
-                    <strong>{autoResolvedCategory}</strong>
+            <>
+              <div className="rounded-md bg-court-500/10 p-3 ring-1 ring-court-500/30 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="font-mono text-[10px] font-bold uppercase text-court-300">
+                    Mode B · DOB / Age-Matrix Driven
                   </span>
-                ) : (
-                  <span className="text-ink-400">
-                    Select Date of Birth to auto-calculate exact age, birth year &amp; category.
-                  </span>
-                )}
+                  {watchedDob && <CategoryBadge category={autoResolvedCategory} />}
+                </div>
+                <div className="mt-1 text-xs text-ink-100 font-medium">
+                  {watchedAgeInfo ? (
+                    <span>
+                      Calculated: <strong>{watchedAgeInfo.exactAge} yrs old</strong> (Birth Year{" "}
+                      <strong>{watchedAgeInfo.birthYear}</strong>) →{" "}
+                      <strong>{autoResolvedCategory}</strong>
+                    </span>
+                  ) : (
+                    <span className="text-ink-400">
+                      Select Date of Birth to auto-calculate exact age, birth year &amp; eligible
+                      teams.
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1 font-mono text-[10px] text-ink-400">
+                  Select one or multiple eligible teams below, or assign later from Team Roster.
+                </div>
               </div>
-              <div className="mt-1 font-mono text-[10px] text-ink-400">
-                Category &amp; Team fields are hidden. Assign teams after registration via Player
-                Profile or Team Roster smart matching.
+              <div className="col-span-1 sm:col-span-2">
+                <Controller
+                  control={control}
+                  name="teams"
+                  render={({ field }) => {
+                    const selectedNames = field.value || [];
+                    const candidateTeams = rawTeams.filter(
+                      (tm) =>
+                        !isBranchRestricted ||
+                        !userBranch ||
+                        tm.branch?.toLowerCase() === userBranch.toLowerCase(),
+                    );
+                    const evaluatedOptions = watchedDob
+                      ? candidateTeams
+                          .map((teamObj) => {
+                            const eligibility = evaluateTeamEligibilityForDob(
+                              watchedDob,
+                              teamObj,
+                              db.ageCategoryRules,
+                              watchedGender,
+                            );
+                            const isSelected = selectedNames.some(
+                              (n) => n.toLowerCase() === teamObj.name.toLowerCase(),
+                            );
+                            return { team: teamObj, eligibility, isSelected };
+                          })
+                          .filter((item) => item.eligibility.eligible || item.isSelected)
+                          .sort((a, b) => {
+                            const rank = {
+                              exact: 0,
+                              younger: 1,
+                              older: 2,
+                              ineligible: 3,
+                              ineligible_gender: 4,
+                            };
+                            if (rank[a.eligibility.matchType] !== rank[b.eligibility.matchType]) {
+                              return rank[a.eligibility.matchType] - rank[b.eligibility.matchType];
+                            }
+                            return a.team.name.localeCompare(b.team.name);
+                          })
+                      : [];
+
+                    const toggleModeBTeam = (teamObj: (typeof rawTeams)[number]) => {
+                      const current = new Set(selectedNames);
+                      const currentFees = { ...(getValues("teamFees") || {}) };
+                      const exists = Array.from(current).find(
+                        (n) => n.toLowerCase() === teamObj.name.toLowerCase(),
+                      );
+                      if (exists) {
+                        current.delete(exists);
+                        delete currentFees[exists];
+                      } else {
+                        current.add(teamObj.name);
+                        if (currentFees[teamObj.name] === undefined) {
+                          currentFees[teamObj.name] = teamObj.monthlyFee || 85;
+                        }
+                      }
+                      const nextTeams = Array.from(current);
+                      field.onChange(nextTeams);
+                      setValue("teamFees", currentFees);
+                      if (!getValues("isScholarship") && !getValues("packageId")) {
+                        const sum = nextTeams.reduce((acc, item) => {
+                          const tm = rawTeams.find((t) => t.name === item);
+                          return acc + (currentFees[item] ?? tm?.monthlyFee ?? 85);
+                        }, 0);
+                        setValue("fee", sum);
+                      }
+                    };
+
+                    return (
+                      <div
+                        data-testid="mode-b-team-picker"
+                        className="rounded-lg border border-ink-800 bg-ink-900/60 p-3 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-court-300">
+                            Eligible Teams (Multi-Select · {selectedNames.length} selected)
+                          </span>
+                          {watchedDob && (
+                            <span className="font-mono text-[10px] text-ink-400">
+                              {evaluatedOptions.length} eligible team
+                              {evaluatedOptions.length === 1 ? "" : "s"} found
+                            </span>
+                          )}
+                        </div>
+                        {!watchedDob ? (
+                          <div className="rounded-md bg-ink-950/60 px-3 py-2.5 font-mono text-[11px] text-ink-400 ring-1 ring-ink-800">
+                            Enter Date of Birth above to reveal matching {autoResolvedCategory} and
+                            Play-Up Eligible teams.
+                          </div>
+                        ) : evaluatedOptions.length === 0 ? (
+                          <div className="rounded-md bg-ink-950/60 px-3 py-2.5 font-mono text-[11px] text-ink-400 ring-1 ring-ink-800">
+                            No teams currently match DOB {formatAgeDate(watchedDob)} (
+                            {autoResolvedCategory}). You can enroll now and assign later from Team
+                            Roster.
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-0.5">
+                            {evaluatedOptions.map(({ team: teamObj, eligibility, isSelected }) => {
+                              const badgeText =
+                                eligibility.matchType === "exact"
+                                  ? "Exact Match"
+                                  : eligibility.matchType === "younger"
+                                    ? "Play-Up Eligible"
+                                    : eligibility.matchType === "older"
+                                      ? "Over-Age Exception"
+                                      : "Assigned";
+                              const badgeClass =
+                                eligibility.matchType === "exact"
+                                  ? "bg-good/20 text-good ring-good/40"
+                                  : eligibility.matchType === "younger"
+                                    ? "bg-court-500/20 text-court-300 ring-court-500/40"
+                                    : eligibility.matchType === "older"
+                                      ? "bg-warn/20 text-warn ring-warn/40"
+                                      : "bg-ink-800 text-ink-300 ring-ink-700";
+                              return (
+                                <button
+                                  key={teamObj.id}
+                                  type="button"
+                                  onClick={() => toggleModeBTeam(teamObj)}
+                                  aria-pressed={isSelected}
+                                  className={`text-left rounded-md px-3 py-2 ring-1 transition-all ${
+                                    isSelected
+                                      ? "bg-court-500/15 ring-court-500 text-ink-50"
+                                      : "bg-ink-850/90 ring-ink-700 text-ink-200 hover:ring-court-500/50"
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-semibold truncate">
+                                      {isSelected ? "✓ " : ""}
+                                      {teamObj.name}
+                                    </span>
+                                    <span
+                                      className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold ring-1 ${badgeClass}`}
+                                    >
+                                      {badgeText}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1 flex items-center gap-1.5 flex-wrap font-mono text-[10px] text-ink-400">
+                                    <CategoryBadge category={teamObj.category} />
+                                    <span>·</span>
+                                    <span className="truncate">
+                                      {teamObj.branch || "All Branches"}
+                                    </span>
+                                    {teamObj.gender && (
+                                      <>
+                                        <span>·</span>
+                                        <span>{teamObj.gender}</span>
+                                      </>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }}
+                />
               </div>
-            </div>
+            </>
           ) : (
             <Controller
               control={control}

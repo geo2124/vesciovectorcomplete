@@ -14,6 +14,7 @@ import {
   useCollectionsPreload,
   getCoachBranches,
   getCoachTeams,
+  playerMatchesSessionTeam,
   type MasterDrill,
   type PlanBlock,
 } from "@/lib/data-store";
@@ -1136,15 +1137,8 @@ function Home({
 
   const roster = useMemo(() => {
     if (!next) return [];
-    const hasSessionTeam = Boolean(next.team || next.teamA || next.teamB);
-    const teamPlayers = db.players.filter((p) => {
-      const pTeams = p.teams || [];
-      return (
-        (next.teamA && pTeams.includes(next.teamA)) ||
-        (next.teamB && pTeams.includes(next.teamB)) ||
-        (next.team && pTeams.includes(next.team))
-      );
-    });
+    const hasSessionTeam = Boolean(next.teamId || next.team || next.teamA || next.teamB);
+    const teamPlayers = db.players.filter((p) => playerMatchesSessionTeam(p, next, db.teams || []));
     if (hasSessionTeam) {
       return teamPlayers;
     }
@@ -1153,7 +1147,7 @@ function Home({
       return branchPlayers.filter((p) => (p.teams || []).some((t) => myTeamNames.has(t)));
     }
     return branchPlayers;
-  }, [next, db.players, canSwitchCoach, myTeamNames]);
+  }, [next, db.players, db.teams, canSwitchCoach, myTeamNames]);
 
   const attendanceRecords = active ? (db.attendance[active] ?? {}) : {};
   const presentCount = Object.values(attendanceRecords).filter(
