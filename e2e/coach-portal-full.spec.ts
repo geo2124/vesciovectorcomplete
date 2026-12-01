@@ -559,10 +559,14 @@ test.describe("Coach Portal Comprehensive E2E Suite (/coach)", () => {
       .first()
       .click();
     await expect(page.getByText(/Response Recorded/i).first()).toBeVisible({ timeout: 15000 });
-    await page
-      .getByRole("button", { name: /Close modal/i })
-      .first()
-      .click();
+    const quizModal = page.locator("div.fixed.inset-0.z-50").last();
+    if (await quizModal.isVisible().catch(() => false)) {
+      await quizModal
+        .getByRole("button", { name: /^Close( modal)?$/i })
+        .first()
+        .click();
+      await expect(quizModal).toBeHidden({ timeout: 10000 });
+    }
 
     // F. Profile Tab — Record Final Achievement, Print Statement Modal & Save Profile Details
     await bottomNav.getByRole("button", { name: /Profile/i }).click();
@@ -585,10 +589,13 @@ test.describe("Coach Portal Comprehensive E2E Suite (/coach)", () => {
     // Open Printable Statement Modal and close it cleanly
     const printStatementBtn = page.getByRole("button", { name: /Print Statement/i }).first();
     await printStatementBtn.click();
-    await page
-      .getByRole("button", { name: /Close modal|Close/i })
+    const statementModal = page.locator("div.fixed.inset-0.z-50").last();
+    await expect(statementModal).toBeVisible({ timeout: 10000 });
+    await statementModal
+      .getByRole("button", { name: /^Close( modal)?$/i })
       .first()
       .click();
+    await expect(statementModal).toBeHidden({ timeout: 10000 });
 
     // Save Coach Profile Details
     const saveDetailsBtn = page.getByRole("button", { name: /Save my details/i }).first();
