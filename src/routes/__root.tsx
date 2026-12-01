@@ -214,7 +214,11 @@ function RootShell({ children }: { children: ReactNode }) {
                   }
                 }
 
-                var isRbaHost = window.location && window.location.hostname && window.location.hostname.toLowerCase() === "rbademo.vesciovector.ai.studio";
+                var currentHost = (window.location && window.location.hostname ? window.location.hostname : "").toLowerCase();
+                var isRbaHost =
+                  currentHost === "rba-vesciovector.web.app" ||
+                  currentHost === "rba-vesciovector.firebaseapp.com" ||
+                  currentHost === "rbademo.vesciovector.ai.studio";
                 if (isRbaHost || (window.location && window.location.pathname && window.location.pathname.indexOf("/demo-rba") === 0)) {
                   window.sessionStorage.setItem("vv_rba_demo_locked", "true");
                   window.localStorage.setItem("vv_current_tenant", "rba-demo");
@@ -368,7 +372,7 @@ function DemoHostAndExpirationGate({ children }: { children: ReactNode }) {
         pathname === "/register" ||
         pathname === "/admin" ||
         pathname === "/setup" ||
-        (pathname === "/" && !roleEnteredInSession)
+        (!roleEnteredInSession && !pathname.startsWith("/demo-rba"))
       ) {
         navigate({ to: "/demo-rba", replace: true });
       }

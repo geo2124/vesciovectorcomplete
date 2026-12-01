@@ -15,9 +15,14 @@ describe("demo-config hostname detection, 12/12/2026 expiration cutoff & admin a
     expect(isRbaDemoExpired(new Date("2026-12-14T12:00:00Z").getTime())).toBe(true);
   });
 
-  it("detects rbademo.vesciovector.ai.studio case-insensitively", () => {
+  it("detects RBA demo Firebase Hosting and AI Studio hostnames case-insensitively while excluding Admin portal hosts", () => {
+    expect(isRbaDemoHost("rba-vesciovector.web.app")).toBe(true);
+    expect(isRbaDemoHost("RBA-VescioVector.web.app")).toBe(true);
+    expect(isRbaDemoHost("rba-vesciovector.firebaseapp.com")).toBe(true);
     expect(isRbaDemoHost("rbademo.vesciovector.ai.studio")).toBe(true);
     expect(isRbaDemoHost("RBADemo.VescioVector.ai.studio")).toBe(true);
+    expect(isRbaDemoHost("vesciovector.web.app")).toBe(false);
+    expect(isRbaDemoHost("vesciovector.firebaseapp.com")).toBe(false);
     expect(isRbaDemoHost("vesciovector.ai.studio")).toBe(false);
     expect(isRbaDemoHost("localhost")).toBe(false);
   });

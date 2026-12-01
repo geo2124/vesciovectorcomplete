@@ -126,7 +126,78 @@ const isNavActive = (itemTo: string, currentPath: string) => {
   return currentPath === itemTo || currentPath.startsWith(itemTo + "/");
 };
 
+const SIDEBAR_STATE_STORAGE_KEY = "vv_sidebar_state_v1";
 const SIDEBAR_PINNED_STORAGE_KEY = "vv-sidebar-pinned";
+
+type PersistedSidebarState = {
+  sidebarPinned: boolean;
+  sidebarCollapsed: boolean;
+  collapsedSections: {
+    workspace?: boolean;
+    package?: boolean;
+  };
+};
+
+const DEFAULT_SIDEBAR_STATE: PersistedSidebarState = {
+  sidebarPinned: false,
+  sidebarCollapsed: true,
+  collapsedSections: {},
+};
+
+let cachedSidebarState: PersistedSidebarState = DEFAULT_SIDEBAR_STATE;
+
+function readPersistedSidebarState(): PersistedSidebarState {
+  if (typeof window === "undefined") return DEFAULT_SIDEBAR_STATE;
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_STATE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PersistedSidebarState>;
+      const sidebarPinned =
+        typeof parsed.sidebarPinned === "boolean"
+          ? parsed.sidebarPinned
+          : typeof parsed.sidebarCollapsed === "boolean"
+            ? !parsed.sidebarCollapsed
+            : false;
+      const collapsedSections: { workspace?: boolean; package?: boolean } = {};
+      if (parsed.collapsedSections && typeof parsed.collapsedSections === "object") {
+        if (typeof parsed.collapsedSections.workspace === "boolean") {
+          collapsedSections.workspace = parsed.collapsedSections.workspace;
+        }
+        if (typeof parsed.collapsedSections.package === "boolean") {
+          collapsedSections.package = parsed.collapsedSections.package;
+        }
+      }
+      return {
+        sidebarPinned,
+        sidebarCollapsed: !sidebarPinned,
+        collapsedSections,
+      };
+    }
+    const legacyPinned = window.localStorage.getItem(SIDEBAR_PINNED_STORAGE_KEY);
+    if (legacyPinned === "true" || legacyPinned === "false") {
+      const pinned = legacyPinned === "true";
+      return {
+        ...DEFAULT_SIDEBAR_STATE,
+        sidebarPinned: pinned,
+        sidebarCollapsed: !pinned,
+      };
+    }
+  } catch {
+    // ignore localStorage read/parse errors
+  }
+  return DEFAULT_SIDEBAR_STATE;
+}
+
+function writePersistedSidebarState(next: PersistedSidebarState) {
+  cachedSidebarState = next;
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SIDEBAR_STATE_STORAGE_KEY, JSON.stringify(next));
+    window.localStorage.setItem(SIDEBAR_PINNED_STORAGE_KEY, String(next.sidebarPinned));
+  } catch {
+    // ignore localStorage write errors
+  }
+}
 
 const NEXUS_LINK_SURFACE_CLS =
   "bg-teal-600/15 text-teal-950 ring-1 ring-teal-600/45 hover:bg-teal-600/25 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/40 dark:hover:bg-emerald-500/25";
@@ -220,38 +291,66 @@ export function AppShell({
   const isAuthenticatedSession = Boolean(
     passwordUser || (demoLocked && currentUser) || (user && (!user.isAnonymous || demoLocked)),
   );
-  const [sidebarPinned, setSidebarPinned] = useState(false);
+  const [sidebarState, setSidebarState] = useState<PersistedSidebarState>(() =>
+    hasClientMounted ? cachedSidebarState : DEFAULT_SIDEBAR_STATE,
+  );
   const [sidebarHovered, setSidebarHovered] = useState(false);
-  const [workspaceCollapsed, setWorkspaceCollapsed] = useState(false);
-  const [packageCollapsed, setPackageCollapsed] = useState(false);
+
+  const sidebarPinned = sidebarState.sidebarPinned;
+  const workspaceCollapsed = Boolean(sidebarState.collapsedSections.workspace);
+  const packageCollapsed = Boolean(sidebarState.collapsedSections.package);
+
+  const updateSidebarState = React.useCallback(
+    (updater: (prev: PersistedSidebarState) => PersistedSidebarState) => {
+      setSidebarState((prev) => {
+        const next = updater(prev);
+        writePersistedSidebarState(next);
+        return next;
+      });
+    },
+    [],
+  );
+
   useEffect(() => {
     hasClientMounted = true;
     setMounted(true);
-    try {
-      const storedPinned = window.localStorage.getItem(SIDEBAR_PINNED_STORAGE_KEY);
-      if (storedPinned === "true") {
-        setSidebarPinned(true);
-      } else if (storedPinned === "false") {
-        setSidebarPinned(false);
+    const hydrated = readPersistedSidebarState();
+    cachedSidebarState = hydrated;
+    setSidebarState(hydrated);
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SIDEBAR_STATE_STORAGE_KEY || e.key === SIDEBAR_PINNED_STORAGE_KEY) {
+        const synced = readPersistedSidebarState();
+        cachedSidebarState = synced;
+        setSidebarState(synced);
       }
-    } catch {
-      // ignore localStorage access errors
-    }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   const handleToggleSidebarPin = () => {
-    setSidebarPinned((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(SIDEBAR_PINNED_STORAGE_KEY, String(next));
-      } catch {
-        // ignore localStorage access errors
-      }
-      if (!next) {
+    updateSidebarState((prev) => {
+      const nextPinned = !prev.sidebarPinned;
+      if (!nextPinned) {
         setSidebarHovered(false);
       }
-      return next;
+      return {
+        ...prev,
+        sidebarPinned: nextPinned,
+        sidebarCollapsed: !nextPinned,
+      };
     });
+  };
+
+  const handleToggleSection = (sectionKey: "workspace" | "package") => {
+    updateSidebarState((prev) => ({
+      ...prev,
+      collapsedSections: {
+        ...prev.collapsedSections,
+        [sectionKey]: !prev.collapsedSections[sectionKey],
+      },
+    }));
   };
 
   const isSidebarExpanded = sidebarPinned || sidebarHovered;
@@ -1110,7 +1209,7 @@ export function AppShell({
               <div className="px-4 pt-5">
                 <button
                   type="button"
-                  onClick={() => setWorkspaceCollapsed((prev) => !prev)}
+                  onClick={() => handleToggleSection("workspace")}
                   aria-expanded={!workspaceCollapsed}
                   aria-controls="sidebar-workspace-card"
                   title={
@@ -1278,7 +1377,7 @@ export function AppShell({
               <div className="border-t border-ink-800 px-4 py-3">
                 <button
                   type="button"
-                  onClick={() => setPackageCollapsed((prev) => !prev)}
+                  onClick={() => handleToggleSection("package")}
                   aria-expanded={!packageCollapsed}
                   aria-controls="sidebar-package-details"
                   title={packageCollapsed ? "Expand package details" : "Collapse package details"}
