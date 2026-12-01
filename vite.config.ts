@@ -6,15 +6,30 @@
 // You can pass additional config via defineConfig({ vite: { ... }, etc... }) if needed.
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
+const isFirebaseSpa = process.env.FIREBASE_SPA === "1";
+
 export default defineConfig({
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).
     // nitro/vite builds from this
     server: { entry: "server" },
+    ...(isFirebaseSpa
+      ? {
+          spa: {
+            enabled: true,
+            prerender: {
+              outputPath: "/index.html",
+              crawlLinks: false,
+            },
+          },
+        }
+      : {}),
   },
-  nitro: {
-    preset: "node-server",
-  },
+  nitro: isFirebaseSpa
+    ? false
+    : {
+        preset: "node-server",
+      },
   vite: {
     resolve: {
       dedupe: ["react", "react-dom", "react/jsx-runtime", "react/jsx-dev-runtime"],

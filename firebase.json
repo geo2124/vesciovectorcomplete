@@ -5,7 +5,7 @@
   "hosting": [
     {
       "site": "rba-vesciovector",
-      "public": "dist",
+      "public": "dist/client",
       "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
       "rewrites": [
         {
@@ -16,7 +16,7 @@
     },
     {
       "site": "vesciovector",
-      "public": "dist",
+      "public": "dist/client",
       "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
       "rewrites": [
         {

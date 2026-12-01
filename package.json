@@ -7,6 +7,7 @@
     "dev": "node scripts/patch-tanstack.mjs && vite dev --host 0.0.0.0 --port 3000",
     "prebuild": "node scripts/patch-tanstack.mjs",
     "build": "node scripts/patch-tanstack.mjs && NODE_ENV=production vite build --mode production",
+    "build:firebase": "FIREBASE_SPA=1 vite build",
     "build:dev": "vite build --mode development",
     "start": "node .output/server/index.mjs",
     "preview": "vite preview",
