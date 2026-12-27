@@ -10,10 +10,12 @@ import {
   defaultRoleDefinitions,
   dbStore,
   setDb,
+  resolveTenantLimits,
+  formatPlanTierLabel,
+  formatSubscriptionStatusLabel,
 } from "@/lib/data-store";
 import type { RoleDefinition } from "@/lib/data-store";
 import { useSetup } from "@/lib/tenant-store";
-import { isRbaDemoLocked } from "@/lib/utils";
 import { NotificationCenter } from "@/components/notification-center";
 import {
   copyDiagnosticReportToClipboard,
@@ -57,11 +59,6 @@ import { Modal, Field, Input, Textarea, Button } from "@/components/kit";
 import { VescioNexusIcon } from "@/components/vescio-nexus-icon";
 import { toast } from "sonner";
 
-const isMasterOwner = (email?: string | null) =>
-  String(email || "")
-    .trim()
-    .toLowerCase() === "geogo3@gmail.com";
-
 const isCoachOnlyRole = (role?: string | null) => {
   const r = String(role || "")
     .trim()
@@ -75,54 +72,58 @@ const baseGroups: { title: string; items: NavItem[] }[] = [
   {
     title: "Operate",
     items: [
-      { to: "/", label: "Dashboard" },
-      { to: "/calendar", label: "Calendar" },
-      { to: "/sessions", label: "Sessions" },
-      { to: "/merchandise", label: "Merchandise" },
+      { to: "/app", label: "Dashboard" },
+      { to: "/app/calendar", label: "Calendar" },
+      { to: "/app/sessions", label: "Sessions" },
+      { to: "/app/merchandise", label: "Merchandise" },
     ],
   },
   {
     title: "Roster",
     items: [
-      { to: "/players", label: "Players" },
-      { to: "/coaches", label: "Coaches" },
-      { to: "/teams", label: "Teams" },
-      { to: "/personnel", label: "Personnel" },
-      { to: "/branches", label: "Branches" },
+      { to: "/app/players", label: "Players" },
+      { to: "/app/coaches", label: "Coaches" },
+      { to: "/app/teams", label: "Teams" },
+      { to: "/app/personnel", label: "Personnel" },
+      { to: "/app/branches", label: "Branches" },
     ],
   },
   {
     title: "Control",
     items: [
-      { to: "/accounting", label: "Accounting", meta: academy.currencies?.join(" · ") || "USD" },
-      { to: "/users", label: "Users & Access" },
-      { to: "/settings", label: "System Settings" },
-      { to: "/technical", label: "Technical Portal", meta: "VIEW" },
-      { to: "/coach", label: "Coach Portal", meta: "VIEW" },
+      {
+        to: "/app/accounting",
+        label: "Accounting",
+        meta: academy.currencies?.join(" · ") || "USD",
+      },
+      { to: "/app/users", label: "Users & Access" },
+      { to: "/app/settings", label: "System Settings" },
+      { to: "/app/technical", label: "Technical Portal", meta: "VIEW" },
+      { to: "/app/coach", label: "Coach Portal", meta: "VIEW" },
     ],
   },
 ];
 
 const mobileTabs: NavItem[] = [
-  { to: "/", label: "Home" },
-  { to: "/calendar", label: "Calendar" },
-  { to: "/sessions", label: "Sessions" },
-  { to: "/players", label: "Players" },
-  { to: "/settings", label: "More" },
+  { to: "/app", label: "Home" },
+  { to: "/app/calendar", label: "Calendar" },
+  { to: "/app/sessions", label: "Sessions" },
+  { to: "/app/players", label: "Players" },
+  { to: "/app/settings", label: "More" },
 ];
 
 const glyphs: Record<string, string> = {
-  "/": "▦",
-  "/calendar": "▤",
-  "/sessions": "◈",
-  "/players": "●",
-  "/crm": "◎",
-  "/settings": "⌗",
-  "/documentation": "📖",
+  "/app": "▦",
+  "/app/calendar": "▤",
+  "/app/sessions": "◈",
+  "/app/players": "●",
+  "/app/crm": "◎",
+  "/app/settings": "⌗",
+  "/app/documentation": "📖",
 };
 
 const isNavActive = (itemTo: string, currentPath: string) => {
-  if (itemTo === "/") return currentPath === "/";
+  if (itemTo === "/app") return currentPath === "/app" || currentPath === "/app/";
   return currentPath === itemTo || currentPath.startsWith(itemTo + "/");
 };
 
@@ -204,39 +205,40 @@ const NEXUS_LINK_SURFACE_CLS =
 
 function getSidebarNavIcon(to: string) {
   switch (to) {
-    case "/":
+    case "/app":
       return LayoutDashboard;
-    case "/calendar":
+    case "/app/calendar":
       return Calendar;
-    case "/sessions":
+    case "/app/sessions":
       return Clock;
-    case "/merchandise":
+    case "/app/merchandise":
       return ShoppingBag;
-    case "/players":
+    case "/app/players":
       return Users;
-    case "/coaches":
+    case "/app/coaches":
       return UserCheck;
-    case "/teams":
+    case "/app/teams":
       return Shield;
-    case "/personnel":
+    case "/app/personnel":
       return Briefcase;
-    case "/branches":
+    case "/app/branches":
       return Building2;
-    case "/accounting":
+    case "/app/accounting":
       return Wallet;
-    case "/users":
+    case "/app/users":
       return KeyRound;
-    case "/settings":
+    case "/app/settings":
       return Settings;
-    case "/technical":
+    case "/app/technical":
       return Compass;
-    case "/coach":
+    case "/app/coach":
       return ClipboardList;
-    case "/admin":
+    case "/app/admin":
+    case "/control-center":
       return ShieldCheck;
-    case "/setup":
+    case "/app/setup":
       return Sliders;
-    case "/documentation":
+    case "/app/documentation":
       return BookOpen;
     default:
       return LayoutDashboard;
@@ -271,7 +273,9 @@ export function AppShell({
   const {
     user,
     passwordUser,
-    isDemoLocked,
+    isPlatformAdmin,
+    hasNoWorkspace,
+    refreshClaims,
     loading,
     signInWithGoogle,
     signInWithPassword,
@@ -279,18 +283,9 @@ export function AppShell({
   } = useAuth();
   const authUser = user;
   const [mounted, setMounted] = useState(() => hasClientMounted);
-  const demoLocked = mounted && (isDemoLocked || isRbaDemoLocked());
+  const [isRefreshingWorkspace, setIsRefreshingWorkspace] = useState(false);
 
-  const userEmail = (
-    authUser?.email ||
-    passwordUser?.email ||
-    currentUser?.email ||
-    ""
-  ).toLowerCase();
-  const isOwnerGeogo = !demoLocked && isMasterOwner(authUser?.email || currentUser?.email);
-  const isAuthenticatedSession = Boolean(
-    passwordUser || (demoLocked && currentUser) || (user && (!user.isAnonymous || demoLocked)),
-  );
+  const isAuthenticatedSession = Boolean(passwordUser || (user && !user.isAnonymous));
   const [sidebarState, setSidebarState] = useState<PersistedSidebarState>(() =>
     hasClientMounted ? cachedSidebarState : DEFAULT_SIDEBAR_STATE,
   );
@@ -356,6 +351,13 @@ export function AppShell({
   const isSidebarExpanded = sidebarPinned || sidebarHovered;
 
   const liveAcademy = useSyncExternalStore(subscribeAcademySlice, getAcademySlice, getAcademySlice);
+
+  const userEmail = (
+    authUser?.email ||
+    passwordUser?.email ||
+    currentUser?.email ||
+    ""
+  ).toLowerCase();
 
   useEffect(() => {
     setErrorLoggerUserContext({
@@ -430,10 +432,12 @@ export function AppShell({
 
   const hasModuleReadPermission = React.useCallback(
     (routePath: string): boolean => {
-      if (routePath === "/documentation") return true;
-      if (routePath === "/admin") return isOwnerGeogo;
+      if (routePath === "/app/documentation") return true;
+      if (routePath === "/app/admin" || routePath.startsWith("/control-center")) {
+        return isPlatformAdmin;
+      }
       if (
-        routePath.startsWith("/settings") &&
+        routePath.startsWith("/app/settings") &&
         (currentUser?.role === "Branch Manager" ||
           currentUser?.role === "Technical Director" ||
           currentUser?.role === "Academy Manager" ||
@@ -444,25 +448,27 @@ export function AppShell({
       if (!activeRoleDefinition?.permissions) return true;
 
       const routeModuleMap: Record<string, string> = {
-        "/": "dashboard",
-        "/calendar": "sessions",
-        "/sessions": "sessions",
-        "/merchandise": "merchandise",
-        "/players": "players",
-        "/crm": "crm",
-        "/coaches": "staff",
-        "/teams": "teams",
-        "/personnel": "staff",
-        "/branches": "branches",
-        "/accounting": "accounting",
-        "/users": "users",
-        "/settings": "settings",
-        "/technical": "drills",
-        "/coach": "sessions",
+        "/app/calendar": "sessions",
+        "/app/sessions": "sessions",
+        "/app/merchandise": "merchandise",
+        "/app/players": "players",
+        "/app/crm": "crm",
+        "/app/coaches": "staff",
+        "/app/teams": "teams",
+        "/app/personnel": "staff",
+        "/app/branches": "branches",
+        "/app/accounting": "accounting",
+        "/app/users": "users",
+        "/app/settings": "settings",
+        "/app/technical": "drills",
+        "/app/coach": "sessions",
+        "/app": "dashboard",
       };
 
       const matchedPrefix = Object.keys(routeModuleMap).find((prefix) =>
-        prefix === "/" ? routePath === "/" : routePath.startsWith(prefix),
+        prefix === "/app"
+          ? routePath === "/app" || routePath === "/app/"
+          : routePath.startsWith(prefix),
       );
       if (!matchedPrefix) return true;
       const modKey = routeModuleMap[matchedPrefix];
@@ -477,7 +483,7 @@ export function AppShell({
       }
       return perm ? perm.read !== false : true;
     },
-    [activeRoleDefinition, isOwnerGeogo, currentUser?.role],
+    [activeRoleDefinition, isPlatformAdmin, currentUser?.role],
   );
 
   const filterGroupsByCustomPermissions = React.useCallback(
@@ -497,15 +503,13 @@ export function AppShell({
 
   const { setup } = useSetup();
   const visibleGroups = useMemo(() => {
-    // Client Console & Setup Wizard are strictly hidden in Demo Jail mode
     const platformItems: NavItem[] = [];
-    if (!demoLocked) {
-      if (isMasterOwner(authUser?.email || currentUser?.email)) {
-        platformItems.push({ to: "/admin", label: "Client Console", meta: "ADMIN" });
-      }
-      if (!setup.done) {
-        platformItems.push({ to: "/setup", label: "Setup Wizard", meta: "TENANT" });
-      }
+    if (isPlatformAdmin) {
+      platformItems.push({ to: "/control-center", label: "Control Center", meta: "ADMIN" });
+      platformItems.push({ to: "/app/admin", label: "Client Console", meta: "ADMIN" });
+    }
+    if (!setup.done) {
+      platformItems.push({ to: "/app/setup", label: "Setup Wizard", meta: "TENANT" });
     }
 
     const platformGroup: { title: string; items: NavItem[] } | null =
@@ -514,7 +518,7 @@ export function AppShell({
     // Documentation is universally available at the bottom of the sidebar for all roles
     const docGroup: { title: string; items: NavItem[] } = {
       title: "Knowledge Base",
-      items: [{ to: "/documentation", label: "Documentation", meta: "TOUR" }],
+      items: [{ to: "/app/documentation", label: "Documentation", meta: "TOUR" }],
     };
 
     const dynamicCurrencyMeta =
@@ -522,11 +526,11 @@ export function AppShell({
     const dynamicBaseGroups = baseGroups.map((g) => ({
       ...g,
       items: g.items.map((item) =>
-        item.to === "/accounting" ? { ...item, meta: dynamicCurrencyMeta } : item,
+        item.to === "/app/accounting" ? { ...item, meta: dynamicCurrencyMeta } : item,
       ),
     }));
 
-    // Coach role defaults to /coach and /documentation unless granted extra module permissions
+    // Coach role defaults to /app/coach and /app/documentation unless granted extra module permissions
     if (isCoachOnlyRole(currentUser?.role)) {
       const extraCoachModules = [
         "dashboard",
@@ -546,7 +550,7 @@ export function AppShell({
         return [
           {
             title: "Coach Portal",
-            items: [{ to: "/coach", label: "Coach Portal", meta: "COACH" }],
+            items: [{ to: "/app/coach", label: "Coach Portal", meta: "COACH" }],
           },
           docGroup,
         ];
@@ -555,8 +559,12 @@ export function AppShell({
         .map((g) => ({
           ...g,
           items: g.items.filter((item) => {
-            if (item.to === "/coach") return true;
-            if (item.to === "/sessions" || item.to === "/calendar" || item.to === "/technical") {
+            if (item.to === "/app/coach") return true;
+            if (
+              item.to === "/app/sessions" ||
+              item.to === "/app/calendar" ||
+              item.to === "/app/technical"
+            ) {
               return false;
             }
             return hasModuleReadPermission(item.to);
@@ -566,48 +574,48 @@ export function AppShell({
       return [
         {
           title: "Coach Portal",
-          items: [{ to: "/coach", label: "Coach Portal", meta: "COACH" }],
+          items: [{ to: "/app/coach", label: "Coach Portal", meta: "COACH" }],
         },
         ...extraGroups,
         docGroup,
       ];
     }
 
-    // Technical Director accesses /technical, /teams, /sessions, /coaches, /players, /coach, /documentation, plus any dynamically enabled modules
+    // Technical Director accesses /app/technical, /app/teams, /app/sessions, /app/coaches, /app/players, /app/coach, /app/documentation, plus any dynamically enabled modules
     if (currentUser?.role === "Technical Director") {
       const tdGroups: { title: string; items: NavItem[] }[] = [
         {
           title: "Technical Directorate",
           items: [
-            { to: "/technical", label: "Technical Portal", meta: "DIRECTOR" },
-            { to: "/coach", label: "Coach Portal", meta: "VIEW" },
+            { to: "/app/technical", label: "Technical Portal", meta: "DIRECTOR" },
+            { to: "/app/coach", label: "Coach Portal", meta: "VIEW" },
           ],
         },
         {
           title: "Operate",
           items: [
-            { to: "/", label: "Dashboard" },
-            { to: "/calendar", label: "Calendar" },
-            { to: "/sessions", label: "Sessions" },
-            { to: "/merchandise", label: "Merchandise" },
+            { to: "/app", label: "Dashboard" },
+            { to: "/app/calendar", label: "Calendar" },
+            { to: "/app/sessions", label: "Sessions" },
+            { to: "/app/merchandise", label: "Merchandise" },
           ],
         },
         {
           title: "Roster",
           items: [
-            { to: "/teams", label: "Teams" },
-            { to: "/coaches", label: "Coaches" },
-            { to: "/players", label: "Players" },
-            { to: "/personnel", label: "Personnel" },
-            { to: "/branches", label: "Branches" },
+            { to: "/app/teams", label: "Teams" },
+            { to: "/app/coaches", label: "Coaches" },
+            { to: "/app/players", label: "Players" },
+            { to: "/app/personnel", label: "Personnel" },
+            { to: "/app/branches", label: "Branches" },
           ],
         },
         {
           title: "Control",
           items: [
-            { to: "/accounting", label: "Accounting", meta: dynamicCurrencyMeta },
-            { to: "/users", label: "Users & Access" },
-            { to: "/settings", label: "System Settings" },
+            { to: "/app/accounting", label: "Accounting", meta: dynamicCurrencyMeta },
+            { to: "/app/users", label: "Users & Access" },
+            { to: "/app/settings", label: "System Settings" },
           ],
         },
       ];
@@ -620,33 +628,33 @@ export function AppShell({
         {
           title: "Operate",
           items: [
-            { to: "/", label: "Dashboard" },
-            { to: "/calendar", label: "Calendar" },
-            { to: "/sessions", label: "Sessions" },
-            { to: "/merchandise", label: "Merchandise" },
+            { to: "/app", label: "Dashboard" },
+            { to: "/app/calendar", label: "Calendar" },
+            { to: "/app/sessions", label: "Sessions" },
+            { to: "/app/merchandise", label: "Merchandise" },
           ],
         },
         {
           title: "Roster & Billing",
           items: [
-            { to: "/players", label: "Players", meta: "BILLING" },
-            { to: "/branches", label: "Branches", meta: "FINANCE" },
-            { to: "/coaches", label: "Coaches" },
-            { to: "/teams", label: "Teams" },
-            { to: "/personnel", label: "Personnel" },
+            { to: "/app/players", label: "Players", meta: "BILLING" },
+            { to: "/app/branches", label: "Branches", meta: "FINANCE" },
+            { to: "/app/coaches", label: "Coaches" },
+            { to: "/app/teams", label: "Teams" },
+            { to: "/app/personnel", label: "Personnel" },
           ],
         },
         {
           title: "Control",
           items: [
             {
-              to: "/accounting",
+              to: "/app/accounting",
               label: "Accounting",
               meta: dynamicCurrencyMeta,
             },
-            { to: "/users", label: "Users & Access" },
-            { to: "/settings", label: "System Settings" },
-            { to: "/technical", label: "Technical Portal", meta: "VIEW" },
+            { to: "/app/users", label: "Users & Access" },
+            { to: "/app/settings", label: "System Settings" },
+            { to: "/app/technical", label: "Technical Portal", meta: "VIEW" },
           ],
         },
       ];
@@ -659,29 +667,29 @@ export function AppShell({
         {
           title: "Operate",
           items: [
-            { to: "/", label: "Dashboard" },
-            { to: "/calendar", label: "Calendar" },
-            { to: "/sessions", label: "Sessions" },
-            { to: "/merchandise", label: "Merchandise" },
+            { to: "/app", label: "Dashboard" },
+            { to: "/app/calendar", label: "Calendar" },
+            { to: "/app/sessions", label: "Sessions" },
+            { to: "/app/merchandise", label: "Merchandise" },
           ],
         },
         {
           title: "Roster",
           items: [
-            { to: "/players", label: "Players" },
-            { to: "/coaches", label: "Coaches" },
-            { to: "/teams", label: "Teams" },
-            { to: "/personnel", label: "Personnel" },
-            { to: "/branches", label: "My Branch" },
+            { to: "/app/players", label: "Players" },
+            { to: "/app/coaches", label: "Coaches" },
+            { to: "/app/teams", label: "Teams" },
+            { to: "/app/personnel", label: "Personnel" },
+            { to: "/app/branches", label: "My Branch" },
           ],
         },
         {
           title: "Control",
           items: [
-            { to: "/accounting", label: "Accounting", meta: dynamicCurrencyMeta },
-            { to: "/users", label: "Users & Access" },
-            { to: "/settings", label: "System Settings" },
-            { to: "/technical", label: "Technical Portal", meta: "VIEW" },
+            { to: "/app/accounting", label: "Accounting", meta: dynamicCurrencyMeta },
+            { to: "/app/users", label: "Users & Access" },
+            { to: "/app/settings", label: "System Settings" },
+            { to: "/app/technical", label: "Technical Portal", meta: "VIEW" },
           ],
         },
       ];
@@ -698,7 +706,7 @@ export function AppShell({
     }
 
     // Academy Manager & Super Admin: dynamically filtered by role permissions,
-    // with Platform / Client Console strictly exclusive to geogo3@gmail.com,
+    // with Platform / Client Console strictly exclusive to Platform Admins (Custom Claim),
     // and Documentation at the bottom
     const full = [...filterGroupsByCustomPermissions(dynamicBaseGroups)];
     if (platformGroup) {
@@ -709,11 +717,11 @@ export function AppShell({
   }, [
     currentUser?.role,
     setup.done,
-    isOwnerGeogo,
-    demoLocked,
+    isPlatformAdmin,
     activeRoleDefinition,
     hasModuleReadPermission,
     filterGroupsByCustomPermissions,
+    liveAcademy?.currency,
     liveAcademy?.currencies,
   ]);
 
@@ -721,77 +729,56 @@ export function AppShell({
   useEffect(() => {
     if (loading) return;
 
-    // Strict Demo Jail isolation: redirect /login, /register, /admin, /setup, or unauthenticated states cleanly back to /demo-rba
-    if (demoLocked) {
-      if (
-        pathname === "/login" ||
-        pathname === "/register" ||
-        pathname === "/admin" ||
-        pathname === "/setup" ||
-        (!passwordUser && !currentUser)
-      ) {
-        if (pathname !== "/demo-rba") {
-          navigate({ to: "/demo-rba", replace: true });
-        }
-        return;
-      }
+    // Unauthenticated users visiting any workspace route redirect to /login
+    if (!isAuthenticatedSession) {
+      navigate({ to: "/login", replace: true });
+      return;
     }
 
-    // Unauthenticated users (including orphan anonymous sessions with no passwordUser) visiting any sub-route are routed to unified root login (/)
-    if (!isAuthenticatedSession) {
-      if (demoLocked) {
-        if (pathname !== "/demo-rba") {
-          navigate({ to: "/demo-rba", replace: true });
-        }
-        return;
-      }
-      if (pathname !== "/") {
-        navigate({ to: "/", replace: true });
-      }
+    // Signed-in users with no assigned workspace remain on the neutral No Workspace Assigned view
+    if (hasNoWorkspace) {
       return;
     }
 
     // Documentation is universally accessible to every authenticated role
-    if (pathname === "/documentation") {
+    if (pathname === "/app/documentation") {
       return;
     }
 
-    // Client Console is strictly restricted to geogo3@gmail.com (and blocked in Demo Jail)
-    if (
-      pathname === "/admin" &&
-      (demoLocked || !isMasterOwner(authUser?.email || currentUser?.email))
-    ) {
-      navigate({ to: demoLocked ? "/demo-rba" : "/", replace: true });
+    // Client Console is strictly restricted to verified Platform Admins
+    if (pathname === "/app/admin" && !isPlatformAdmin) {
+      navigate({ to: "/app", replace: true });
       return;
     }
 
-    // Coach defaults to /coach: automatically route logged-in Coaches from / or admin routes straight to /coach
+    // Coach defaults to /app/coach: automatically route logged-in Coaches from /app or admin routes straight to /app/coach
     if (isCoachOnlyRole(currentUser?.role || passwordUser?.role)) {
-      if (pathname === "/coach") return;
+      if (pathname === "/app/coach") return;
       if (
-        pathname === "/" ||
-        pathname === "/crm" ||
-        pathname === "/accounting" ||
-        pathname === "/branches" ||
-        pathname === "/users" ||
-        pathname === "/settings" ||
-        pathname === "/sessions" ||
-        pathname === "/calendar" ||
-        pathname === "/technical"
+        pathname === "/app" ||
+        pathname === "/app/" ||
+        pathname === "/app/crm" ||
+        pathname === "/app/accounting" ||
+        pathname === "/app/branches" ||
+        pathname === "/app/users" ||
+        pathname === "/app/settings" ||
+        pathname === "/app/sessions" ||
+        pathname === "/app/calendar" ||
+        pathname === "/app/technical"
       ) {
-        navigate({ to: "/coach", replace: true });
+        navigate({ to: "/app/coach", replace: true });
         return;
       }
       const coachExtraAllowed = hasModuleReadPermission(pathname);
       if (!coachExtraAllowed) {
-        navigate({ to: "/coach", replace: true });
+        navigate({ to: "/app/coach", replace: true });
       }
       return;
     }
 
     // Dynamically enforce role permission matrix for all roles (Technical Director, Branch Manager, Accountant, Staff, Custom Roles, Academy Manager, Super Admin)
     if (currentUser?.role && !hasModuleReadPermission(pathname)) {
-      const fallbackRoute = visibleGroups[0]?.items[0]?.to || "/documentation";
+      const fallbackRoute = visibleGroups[0]?.items[0]?.to || "/app/documentation";
       if (pathname !== fallbackRoute) {
         navigate({ to: fallbackRoute, replace: true });
       }
@@ -800,23 +787,20 @@ export function AppShell({
     user,
     passwordUser,
     isAuthenticatedSession,
-    demoLocked,
+    hasNoWorkspace,
     currentUser?.role,
-    currentUser?.email,
-    authUser?.email,
     pathname,
     navigate,
-    isOwnerGeogo,
+    isPlatformAdmin,
     loading,
     hasModuleReadPermission,
     visibleGroups,
   ]);
 
   const handleSignOut = React.useCallback(async () => {
-    const lockedToDemo = demoLocked || isRbaDemoLocked();
     await logOut();
-    navigate({ to: lockedToDemo ? "/demo-rba" : "/", replace: true });
-  }, [demoLocked, logOut, navigate]);
+    navigate({ to: "/login", replace: true });
+  }, [logOut, navigate]);
 
   const [signInOpen, setSignInOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -886,7 +870,7 @@ export function AppShell({
       setSignInOpen(false);
       setLoginForm({ username: "", password: "" });
       if (isCoachOnlyRole(result.user?.role)) {
-        navigate({ to: "/coach", replace: true });
+        navigate({ to: "/app/coach", replace: true });
       }
     } catch (err: unknown) {
       console.error("Sign in error:", err);
@@ -908,8 +892,15 @@ export function AppShell({
         .toUpperCase(),
     [currentAcademy?.name],
   );
-  const playersUsedCount = playersCount || currentAcademy?.playersUsed || 0;
-  const playersLimit = currentAcademy?.playersLimit || 400;
+  const tenantSaas = useMemo(
+    () => resolveTenantLimits(currentAcademy, playersCount),
+    [currentAcademy, playersCount],
+  );
+  const playersUsedCount = tenantSaas.activeAthletesCount;
+  const playersLimit = tenantSaas.maxAthletes;
+  const isWorkspaceSuspended = tenantSaas.isSuspended;
+  const planDisplayLabel = formatPlanTierLabel(tenantSaas.planTier);
+  const statusDisplayLabel = formatSubscriptionStatusLabel(tenantSaas.subscriptionStatus);
 
   // 1. Loading state while verifying authentication (only when no active session is known yet)
   if (!mounted || (loading && !isAuthenticatedSession)) {
@@ -929,24 +920,8 @@ export function AppShell({
     );
   }
 
-  // 2. System Signed Out & Locked state: In Demo Jail mode, redirect immediately back to /demo-rba (never render Vescio login screen)
-  if (!isAuthenticatedSession || (demoLocked && !passwordUser)) {
-    if (demoLocked) {
-      return (
-        <div className="min-h-screen bg-[#090A0F] text-zinc-100 flex flex-col items-center justify-center p-6 text-center">
-          <div className="font-mono text-xs tracking-widest text-orange-400 uppercase mb-2">
-            RBA INTERACTIVE DEMO MODE
-          </div>
-          <p className="text-sm text-zinc-300 mb-4">Returning to RBA Demo Sandbox Launcher...</p>
-          <Link
-            to="/demo-rba"
-            className="border border-orange-500/40 bg-orange-500/15 px-4 py-2 text-xs font-bold text-orange-300 hover:bg-orange-500 hover:text-white"
-          >
-            Open RBA Demo Sandbox
-          </Link>
-        </div>
-      );
-    }
+  // 2. Signed-out state: show clean multi-tenant login screen
+  if (!isAuthenticatedSession) {
     return (
       <div className="min-h-screen bg-ink-950 text-ink-100 flex flex-col justify-center items-center px-4 py-12 relative overflow-hidden">
         {/* Ambient basketball court backdrop glow */}
@@ -998,7 +973,7 @@ export function AppShell({
                     if (result.success) {
                       toast.success(result.message || "Signed in with Google successfully.");
                       if (isCoachOnlyRole(result.resolvedUser?.role)) {
-                        navigate({ to: "/coach", replace: true });
+                        navigate({ to: "/app/coach", replace: true });
                       }
                     } else {
                       toast.error(result.message || "Google sign-in could not be completed.");
@@ -1026,7 +1001,7 @@ export function AppShell({
             <div className="relative flex items-center justify-center">
               <div className="border-t border-ink-800 w-full" />
               <span className="bg-ink-900 px-3 text-[10px] font-mono text-ink-400 uppercase tracking-widest absolute">
-                Or use Username & Password
+                Or use Email & Password
               </span>
             </div>
 
@@ -1037,11 +1012,12 @@ export function AppShell({
               }}
               className="space-y-3.5"
             >
-              <Field label="Username or Email">
+              <Field label="Email Address">
                 <Input
+                  type="email"
                   value={loginForm.username}
                   onChange={(v) => setLoginForm({ ...loginForm, username: v })}
-                  placeholder="Enter your username or email"
+                  placeholder="Enter your email address"
                   autoFocus
                 />
               </Field>
@@ -1077,6 +1053,65 @@ export function AppShell({
     );
   }
 
+  // 2b. Signed-in user has neither platformAdmin claim nor an assigned academyId
+  if (hasNoWorkspace) {
+    return (
+      <div
+        data-testid="no-workspace-assigned-screen"
+        className="min-h-screen bg-ink-950 text-ink-100 flex flex-col justify-center items-center px-4 py-12"
+      >
+        <div className="w-full max-w-md p-6 rounded-xl border border-ink-800 bg-ink-900 space-y-4 text-center shadow-2xl">
+          <div className="w-12 h-12 rounded-full bg-ink-850 text-ink-300 ring-1 ring-ink-700 flex items-center justify-center mx-auto">
+            <Building2 className="w-6 h-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-base font-semibold text-ink-50">No Workspace Assigned</h2>
+            <p className="text-xs text-ink-300 leading-relaxed">
+              Signed in as{" "}
+              <span className="font-mono text-court-300">
+                {user?.email || "Authenticated User"}
+              </span>
+              . Your account is not currently linked to an academy workspace. Please contact your
+              academy administrator to be invited to your workspace.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 pt-2">
+            <Button
+              variant="ghost"
+              disabled={isRefreshingWorkspace}
+              onClick={async () => {
+                setIsRefreshingWorkspace(true);
+                try {
+                  const updated = await refreshClaims();
+                  if (updated.platformAdmin || updated.academyId) {
+                    toast.success("Workspace access verified.");
+                  } else {
+                    toast.info("Still no workspace assigned to this account.");
+                  }
+                } finally {
+                  setIsRefreshingWorkspace(false);
+                }
+              }}
+              className="w-full flex items-center justify-center gap-2 py-2 text-xs font-mono"
+            >
+              <span>
+                {isRefreshingWorkspace ? "Checking Access..." : "Refresh Workspace Access"}
+              </span>
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void handleSignOut()}
+              className="w-full flex items-center justify-center gap-2 py-2 text-xs font-mono text-ink-200"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Sign Out</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // 3. User is signed in, but account is deactivated or pending role assignment
   if (currentUser?.active === false) {
     return (
@@ -1096,14 +1131,14 @@ export function AppShell({
             className="w-full flex items-center justify-center gap-2 py-2 text-xs font-mono text-ink-200"
           >
             <Lock className="w-3.5 h-3.5" />
-            <span>Lock System & Return to Sign In</span>
+            <span>Sign Out</span>
           </Button>
         </div>
       </div>
     );
   }
 
-  if (currentUser?.role === "Pending Guest" || (dbReady && !currentUser && !isOwnerGeogo)) {
+  if (currentUser?.role === "Pending Guest" || (dbReady && !currentUser && !isPlatformAdmin)) {
     return (
       <div className="min-h-screen bg-ink-950 text-ink-100 flex flex-col justify-center items-center px-4 py-12">
         <div className="w-full max-w-md p-6 rounded-xl border border-amber-500/30 bg-ink-900 space-y-4 text-center">
@@ -1123,7 +1158,7 @@ export function AppShell({
             className="w-full flex items-center justify-center gap-2 py-2 text-xs font-mono text-ink-200"
           >
             <Lock className="w-3.5 h-3.5" />
-            <span>Lock System & Return to Sign In</span>
+            <span>Sign Out</span>
           </Button>
         </div>
       </div>
@@ -1266,23 +1301,23 @@ export function AppShell({
                 {workspaceCollapsed ? (
                   <div
                     className={`grid gap-1.5 ${
-                      hasModuleReadPermission("/crm") ? "grid-cols-2" : "grid-cols-1"
+                      hasModuleReadPermission("/app/crm") ? "grid-cols-2" : "grid-cols-1"
                     }`}
                   >
                     <Link
-                      to="/up-erp"
+                      to="/app/up-erp"
                       preload="intent"
                       className={`flex h-8 items-center justify-center whitespace-nowrap rounded-md px-2 font-mono text-[11px] font-bold tracking-wide transition-all ${NEXUS_LINK_SURFACE_CLS}`}
                       title="Vescio Nexus ERP"
                     >
                       Nexus ERP
                     </Link>
-                    {hasModuleReadPermission("/crm") && (
+                    {hasModuleReadPermission("/app/crm") && (
                       <Link
-                        to="/crm"
+                        to="/app/crm"
                         preload="intent"
                         className={`flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 font-mono text-[11px] font-bold tracking-wide ring-1 transition-all ${
-                          isNavActive("/crm", pathname)
+                          isNavActive("/app/crm", pathname)
                             ? "bg-court-500/20 text-court-400 ring-court-500/50 dark:text-court-300"
                             : "bg-ink-850/90 text-court-400 ring-court-500/30 hover:bg-court-500/15 hover:ring-court-500/45 dark:text-court-300"
                         }`}
@@ -1296,7 +1331,7 @@ export function AppShell({
                 ) : (
                   <>
                     <Link
-                      to="/up-erp"
+                      to="/app/up-erp"
                       preload="intent"
                       className={`flex items-center justify-between gap-2 rounded-md px-3 py-2 transition-all ${NEXUS_LINK_SURFACE_CLS}`}
                     >
@@ -1311,12 +1346,12 @@ export function AppShell({
                       <VescioNexusIcon className="h-5 w-8 shrink-0" />
                     </Link>
 
-                    {hasModuleReadPermission("/crm") && (
+                    {hasModuleReadPermission("/app/crm") && (
                       <Link
-                        to="/crm"
+                        to="/app/crm"
                         preload="intent"
                         className={`mt-2 flex items-center justify-between gap-2 rounded-md px-3 py-2 ring-1 transition-all ${
-                          isNavActive("/crm", pathname)
+                          isNavActive("/app/crm", pathname)
                             ? "bg-court-500/20 text-court-400 ring-court-500/50 dark:text-court-300"
                             : "bg-ink-850/90 text-court-400 ring-court-500/30 hover:bg-court-500/15 hover:ring-court-500/45 dark:text-court-300"
                         }`}
@@ -1409,7 +1444,7 @@ export function AppShell({
                   <div className="overflow-hidden">
                     <div className="pt-2.5">
                       <div className="mb-2 flex items-baseline justify-between">
-                        <span className="text-xs text-ink-200">Players used</span>
+                        <span className="text-xs text-ink-200">Athletes used</span>
                         <span className="font-mono text-xs tabular-nums text-ink-100">
                           {playersUsedCount}
                           <span className="text-ink-400">/{playersLimit}</span>
@@ -1417,15 +1452,21 @@ export function AppShell({
                       </div>
                       <div className="h-1 overflow-hidden rounded-full bg-ink-800">
                         <div
-                          className="h-full bg-court-500"
+                          className={`h-full ${tenantSaas.isAthleteQuotaReached ? "bg-bad" : "bg-court-500"}`}
                           style={{
-                            width: `${Math.min(100, (playersUsedCount / playersLimit) * 100)}%`,
+                            width: `${playersLimit > 0 ? Math.min(100, (playersUsedCount / playersLimit) * 100) : 0}%`,
                           }}
                         />
                       </div>
                       <div className="mt-3 text-[11px] text-ink-400">
-                        Plan · <span className="text-ink-200">{currentAcademy.plan}</span> · renews{" "}
-                        {currentAcademy.renews}
+                        Plan · <span className="text-ink-200">{planDisplayLabel}</span> ·{" "}
+                        <span
+                          className={
+                            isWorkspaceSuspended ? "text-red-400 font-semibold" : "text-ink-300"
+                          }
+                        >
+                          {statusDisplayLabel}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -1473,7 +1514,7 @@ export function AppShell({
                 </div>
 
                 <Link
-                  to="/up-erp"
+                  to="/app/up-erp"
                   preload="intent"
                   title="Vescio Nexus"
                   className={`mx-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-md transition-all ${NEXUS_LINK_SURFACE_CLS}`}
@@ -1481,13 +1522,13 @@ export function AppShell({
                   <VescioNexusIcon className="h-3.5 w-6" />
                 </Link>
 
-                {hasModuleReadPermission("/crm") && (
+                {hasModuleReadPermission("/app/crm") && (
                   <Link
-                    to="/crm"
+                    to="/app/crm"
                     preload="intent"
                     title="CRM & Pipeline"
                     className={`mx-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-md ring-1 transition-all ${
-                      isNavActive("/crm", pathname)
+                      isNavActive("/app/crm", pathname)
                         ? "bg-court-500/20 text-court-400 ring-court-500/50"
                         : "bg-ink-850/90 text-court-400 ring-court-500/30 hover:bg-court-500/15"
                     }`}
@@ -1524,9 +1565,9 @@ export function AppShell({
               <div className="flex w-full shrink-0 flex-col items-center justify-center border-t border-ink-800 px-0 py-3">
                 <div
                   className="mx-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-ink-900 font-mono text-[9px] font-bold uppercase text-court-400 ring-1 ring-ink-800"
-                  title={`Plan · ${currentAcademy.plan} · Players used ${playersUsedCount}/${playersLimit}`}
+                  title={`Plan · ${planDisplayLabel} (${statusDisplayLabel}) · Athletes ${playersUsedCount}/${playersLimit}`}
                 >
-                  {currentAcademy.plan}
+                  {planDisplayLabel.slice(0, 5)}
                 </div>
               </div>
             </>
@@ -1601,13 +1642,11 @@ export function AppShell({
                       {user?.displayName ||
                         currentUser?.name ||
                         passwordUser?.name ||
-                        (user?.email === "geogo3@gmail.com"
-                          ? "Georges Khoury"
-                          : user?.email?.split("@")[0]) ||
-                        "Academy Manager"}
+                        user?.email?.split("@")[0] ||
+                        "Academy User"}
                     </span>
                     <span className="text-[10px] font-mono text-court-400">
-                      {currentUser?.role || passwordUser?.role || "Academy Manager"}
+                      {currentUser?.role || passwordUser?.role || "Academy User"}
                     </span>
                   </div>
                 </div>
@@ -1656,10 +1695,35 @@ export function AppShell({
           </div>
         </div>
 
+        {isWorkspaceSuspended && (
+          <div
+            role="alert"
+            data-testid="workspace-suspended-banner"
+            className="border-b border-red-500/40 bg-red-950/90 px-4 py-3 text-red-100 lg:px-8"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                <div className="space-y-0.5">
+                  <div className="font-mono text-xs font-bold uppercase tracking-wider text-red-200">
+                    Workspace Suspended — Read-Only Mode
+                  </div>
+                  <p className="text-xs text-red-200/90">
+                    {isPlatformAdmin
+                      ? "This tenant workspace is currently suspended. Non-platform administrators are blocked from creating, editing, or deleting records."
+                      : "Your academy subscription is suspended. Creating, editing, and deleting records are disabled until billing is reactivated."}
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex shrink-0 items-center rounded border border-red-400/40 bg-red-500/20 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-red-200">
+                Status: Suspended
+              </span>
+            </div>
+          </div>
+        )}
+
         <main className="px-4 py-6 lg:px-8">
-          {pathname === "/admin" && !isMasterOwner(authUser?.email || currentUser?.email)
-            ? null
-            : children}
+          {pathname === "/app/admin" && !isPlatformAdmin ? null : children}
         </main>
 
         {/* Client-Friendly "Report a Technical Issue" Modal */}
@@ -1686,7 +1750,7 @@ export function AppShell({
                   system administrator for immediate resolution.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-                  {isMasterOwner(authUser?.email) && (
+                  {isPlatformAdmin && (
                     <Button variant="ghost" onClick={() => void copyDiagnosticReportToClipboard()}>
                       <span className="inline-flex items-center gap-1.5">
                         <Copy className="h-3.5 w-3.5 text-court-400" />
@@ -1722,7 +1786,7 @@ export function AppShell({
                   ), and recent diagnostic logs will be attached automatically.
                 </div>
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                  {isMasterOwner(authUser?.email) && (
+                  {isPlatformAdmin && (
                     <button
                       type="button"
                       onClick={() => void copyDiagnosticReportToClipboard()}
@@ -1769,7 +1833,7 @@ export function AppShell({
                   setSignInOpen(false);
                   toast.success(result.message || "Signed in with Google successfully.");
                   if (isCoachOnlyRole(result.resolvedUser?.role)) {
-                    navigate({ to: "/coach", replace: true });
+                    navigate({ to: "/app/coach", replace: true });
                   }
                 } else {
                   toast.error(result.message || "Google sign-in could not be completed.");
@@ -1908,15 +1972,11 @@ export function AppShell({
                         {user?.displayName ||
                           currentUser?.name ||
                           passwordUser?.name ||
-                          (user?.email === "geogo3@gmail.com"
-                            ? "Georges Khoury"
-                            : user?.email?.split("@")[0]) ||
-                          "Academy Manager"}
+                          user?.email?.split("@")[0] ||
+                          "Academy User"}
                       </div>
                       <div className="mt-0.5 font-mono text-[10px] text-court-400">
-                        {currentUser?.role ||
-                          passwordUser?.role ||
-                          (user?.email === "geogo3@gmail.com" ? "Academy Manager" : "User")}
+                        {currentUser?.role || passwordUser?.role || "User"}
                       </div>
                     </div>
                   </div>
@@ -1974,7 +2034,7 @@ export function AppShell({
               </div>
 
               <Link
-                to="/up-erp"
+                to="/app/up-erp"
                 preload="intent"
                 onClick={() => setMobileDrawerOpen(false)}
                 className={`mt-2.5 flex items-center justify-between gap-2 rounded-md px-3 py-2 transition-all ${NEXUS_LINK_SURFACE_CLS}`}
@@ -1985,13 +2045,13 @@ export function AppShell({
                 <VescioNexusIcon className="w-7 h-4 shrink-0" />
               </Link>
 
-              {hasModuleReadPermission("/crm") && (
+              {hasModuleReadPermission("/app/crm") && (
                 <Link
-                  to="/crm"
+                  to="/app/crm"
                   preload="intent"
                   onClick={() => setMobileDrawerOpen(false)}
                   className={`mt-2 flex items-center justify-between gap-2 rounded-md px-3 py-2 ring-1 transition-all ${
-                    isNavActive("/crm", pathname)
+                    isNavActive("/app/crm", pathname)
                       ? "bg-court-500/20 text-court-300 ring-court-500/50"
                       : "bg-ink-850/90 text-court-300 ring-court-500/30 hover:bg-court-500/15"
                   }`}
@@ -2048,15 +2108,17 @@ export function AppShell({
             {/* Package Usage in Drawer */}
             <div className="border-t border-ink-800 p-4 bg-ink-900/40">
               <div className="flex items-center justify-between text-xs mb-1.5">
-                <span className="text-ink-300">Players limit</span>
+                <span className="text-ink-300">Athletes limit</span>
                 <span className="font-mono text-ink-100 font-semibold">
                   {playersUsedCount}/{playersLimit}
                 </span>
               </div>
               <div className="h-1.5 overflow-hidden rounded-full bg-ink-800">
                 <div
-                  className="h-full bg-court-500"
-                  style={{ width: `${Math.min(100, (playersUsedCount / playersLimit) * 100)}%` }}
+                  className={`h-full ${tenantSaas.isAthleteQuotaReached ? "bg-bad" : "bg-court-500"}`}
+                  style={{
+                    width: `${playersLimit > 0 ? Math.min(100, (playersUsedCount / playersLimit) * 100) : 0}%`,
+                  }}
                 />
               </div>
               <div className="mt-3 space-y-1.5">
@@ -2072,7 +2134,7 @@ export function AppShell({
                   <ShieldAlert className="h-3 w-3 text-court-400" />
                   <span>Report Issue</span>
                 </button>
-                {isMasterOwner(authUser?.email) && (
+                {isPlatformAdmin && (
                   <button
                     type="button"
                     onClick={() => {
@@ -2095,9 +2157,9 @@ export function AppShell({
         !isCoachOnlyRole(currentUser?.role || passwordUser?.role) && (
           <nav className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-ink-800 bg-ink-950/95 px-2 pb-[env(safe-area-inset-bottom)] pt-2 backdrop-blur lg:hidden">
             {mobileTabs
-              .filter((tab) => tab.to !== "/settings" && hasModuleReadPermission(tab.to))
+              .filter((tab) => tab.to !== "/app/settings" && hasModuleReadPermission(tab.to))
               .map((tab) => {
-                const active = tab.to === "/" ? pathname === "/" : pathname.startsWith(tab.to);
+                const active = isNavActive(tab.to, pathname);
                 return (
                   <Link
                     key={tab.to}

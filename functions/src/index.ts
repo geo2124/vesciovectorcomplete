@@ -581,3 +581,459 @@ export const runBillingCronManual = onCall(async (request) => {
     );
   }
 });
+
+// =============================================================================
+// Super-Admin Control Center Callables (Cloud Functions v2)
+// =============================================================================
+
+type CanonicalPlanTier = "starter" | "growth" | "pro" | "enterprise";
+type CanonicalSubscriptionStatus = "trialing" | "active" | "past_due" | "suspended" | "canceled";
+
+const SAAS_PLAN_DEFAULTS: Record<CanonicalPlanTier, { maxAthletes: number; maxBranches: number }> =
+  {
+    starter: { maxAthletes: 150, maxBranches: 1 },
+    growth: { maxAthletes: 400, maxBranches: 3 },
+    pro: { maxAthletes: 1000, maxBranches: 10 },
+    enterprise: { maxAthletes: 5000, maxBranches: 50 },
+  };
+
+const saasDb = process.env.FIRESTORE_DATABASE_ID
+  ? getFirestore(process.env.FIRESTORE_DATABASE_ID)
+  : getFirestore();
+
+function normalizeSaasSlug(raw: unknown): string {
+  return String(raw ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+}
+
+function normalizeSaasPlanTier(raw: unknown): CanonicalPlanTier {
+  const val = String(raw ?? "")
+    .trim()
+    .toLowerCase();
+  if (val === "starter") return "starter";
+  if (val === "growth") return "growth";
+  if (val === "pro") return "pro";
+  if (val === "enterprise") return "enterprise";
+  return "pro";
+}
+
+function normalizeSaasSubscriptionStatus(raw: unknown): CanonicalSubscriptionStatus {
+  const val = String(raw ?? "")
+    .trim()
+    .toLowerCase();
+  if (val === "trialing") return "trialing";
+  if (val === "active") return "active";
+  if (val === "past_due") return "past_due";
+  if (val === "suspended") return "suspended";
+  if (val === "canceled" || val === "cancelled") return "canceled";
+  return "active";
+}
+
+function requirePlatformAdmin(
+  auth: { uid: string; token?: Record<string, unknown> } | undefined,
+): void {
+  if (!auth) {
+    throw new HttpsError("unauthenticated", "Authentication is required.");
+  }
+  if (auth.token?.platformAdmin !== true) {
+    throw new HttpsError(
+      "permission-denied",
+      "Platform administrator privileges are required for this action.",
+    );
+  }
+}
+
+export const provisionAcademy = onCall(async (request) => {
+  requirePlatformAdmin(request.auth);
+
+  const data = (request.data || {}) as Record<string, unknown>;
+  const academyName = String(data.academyName ?? data.name ?? "").trim();
+  if (!academyName) {
+    throw new HttpsError("invalid-argument", "academyName is required.");
+  }
+
+  const academyId = normalizeSaasSlug(data.slug ?? data.academyId ?? academyName);
+  if (!academyId) {
+    throw new HttpsError("invalid-argument", "A valid academy slug is required.");
+  }
+
+  const adminEmail = String(data.adminEmail ?? "")
+    .trim()
+    .toLowerCase();
+  if (!adminEmail || !adminEmail.includes("@")) {
+    throw new HttpsError("invalid-argument", "A valid adminEmail is required.");
+  }
+
+  const adminName = String(data.adminName ?? "").trim() || academyName;
+  const planTier = normalizeSaasPlanTier(data.planTier);
+  const subscriptionStatus: "trialing" | "active" =
+    data.subscriptionStatus === "trialing" ? "trialing" : "active";
+  const defaults = SAAS_PLAN_DEFAULTS[planTier];
+  const maxAthletes =
+    typeof data.maxAthletes === "number" &&
+    Number.isFinite(data.maxAthletes) &&
+    data.maxAthletes >= 0
+      ? Math.floor(data.maxAthletes)
+      : defaults.maxAthletes;
+  const maxBranches =
+    typeof data.maxBranches === "number" &&
+    Number.isFinite(data.maxBranches) &&
+    data.maxBranches >= 0
+      ? Math.floor(data.maxBranches)
+      : defaults.maxBranches;
+  const currency =
+    String(data.currency ?? "USD")
+      .trim()
+      .toUpperCase() || "USD";
+  const seedSampleData = Boolean(data.seedSampleData);
+
+  const trialDays =
+    subscriptionStatus === "trialing"
+      ? typeof data.trialDays === "number" && Number.isFinite(data.trialDays)
+        ? Math.max(1, Math.min(365, Math.floor(data.trialDays)))
+        : 14
+      : null;
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const trialEndsAt =
+    trialDays !== null
+      ? new Date(now.getTime() + trialDays * 24 * 60 * 60 * 1000).toISOString()
+      : null;
+
+  const tenantRef = saasDb.collection("tenants").doc(academyId);
+  const existing = await tenantRef.get();
+  if (existing.exists) {
+    throw new HttpsError("already-exists", `Tenant "${academyId}" already exists.`);
+  }
+
+  // Provision or resolve initial academy administrator in Firebase Auth
+  let adminUid: string | null = null;
+  try {
+    const existingUser = await admin.auth().getUserByEmail(adminEmail);
+    adminUid = existingUser.uid;
+  } catch {
+    const createdUser = await admin.auth().createUser({
+      email: adminEmail,
+      displayName: adminName,
+      emailVerified: false,
+    });
+    adminUid = createdUser.uid;
+  }
+
+  if (adminUid) {
+    const existingAuthUser = await admin.auth().getUser(adminUid);
+    const prevClaims = (existingAuthUser.customClaims || {}) as Record<string, unknown>;
+    await admin.auth().setCustomUserClaims(adminUid, {
+      ...(prevClaims.platformAdmin === true ? { platformAdmin: true } : {}),
+      academyId,
+      role: "Academy Manager",
+      planTier,
+    });
+  }
+
+  const batch = saasDb.batch();
+
+  const seededAthletesCount = seedSampleData ? 3 : 0;
+  const seededBranchesCount = seedSampleData ? 1 : 0;
+
+  batch.set(tenantRef, {
+    academyId,
+    slug: academyId,
+    name: academyName,
+    adminEmail,
+    adminName,
+    planTier,
+    subscriptionStatus,
+    trialEndsAt,
+    maxAthletes,
+    maxBranches,
+    activeAthletesCount: seededAthletesCount,
+    activeBranchesCount: seededBranchesCount,
+    currency,
+    currencies: [currency],
+    seedSampleData,
+    memberEmails: [adminEmail],
+    roleMap: { [adminEmail]: "Academy Manager" },
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  });
+
+  if (adminUid) {
+    batch.set(
+      saasDb.collection("userMemberships").doc(adminUid),
+      {
+        uid: adminUid,
+        email: adminEmail,
+        academyId,
+        role: "Academy Manager",
+        planTier,
+        updatedAt: nowIso,
+      },
+      { merge: true },
+    );
+    batch.set(tenantRef.collection("users").doc(adminUid), {
+      id: adminUid,
+      name: adminName,
+      email: adminEmail,
+      role: "Academy Manager",
+      branch: "All",
+      branchScope: "All branches",
+      active: true,
+      createdAt: nowIso,
+    });
+  }
+
+  if (seedSampleData) {
+    const mainBranchId = `br-${academyId}-hq`;
+    batch.set(tenantRef.collection("branches").doc(mainBranchId), {
+      id: mainBranchId,
+      name: `${academyName} Main Campus`,
+      city: "HQ",
+      active: true,
+      createdAt: nowIso,
+    });
+
+    const sampleTeamId = `tm-${academyId}-u14`;
+    batch.set(tenantRef.collection("teams").doc(sampleTeamId), {
+      id: sampleTeamId,
+      name: "U14 Development Squad",
+      branch: `${academyName} Main Campus`,
+      ageGroup: "U14",
+      active: true,
+      createdAt: nowIso,
+    });
+
+    const sampleAthletes = [
+      { id: `ath-${academyId}-1`, name: "Jordan Mercer", group: "U14 Development Squad", fee: 120 },
+      { id: `ath-${academyId}-2`, name: "Elena Navarro", group: "U14 Development Squad", fee: 120 },
+      { id: `ath-${academyId}-3`, name: "Marcus Chen", group: "U14 Development Squad", fee: 120 },
+    ];
+
+    for (const athlete of sampleAthletes) {
+      batch.set(tenantRef.collection("players").doc(athlete.id), {
+        id: athlete.id,
+        name: athlete.name,
+        branch: `${academyName} Main Campus`,
+        team: athlete.group,
+        fee: athlete.fee,
+        currency,
+        status: "Active",
+        createdAt: nowIso,
+      });
+    }
+  }
+
+  await batch.commit();
+
+  return {
+    academyId,
+    slug: academyId,
+    name: academyName,
+    planTier,
+    subscriptionStatus,
+    trialEndsAt,
+    currency,
+    maxAthletes,
+    maxBranches,
+    seedSampleData,
+    invitedAdminUid: adminUid,
+  };
+});
+
+export const updateTenantSubscription = onCall(async (request) => {
+  requirePlatformAdmin(request.auth);
+
+  const data = (request.data || {}) as Record<string, unknown>;
+  const academyId = normalizeSaasSlug(data.academyId ?? data.tenantId);
+  if (!academyId) {
+    throw new HttpsError("invalid-argument", "academyId is required.");
+  }
+
+  const tenantRef = saasDb.collection("tenants").doc(academyId);
+  const snap = await tenantRef.get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", `Tenant "${academyId}" not found.`);
+  }
+
+  const nowIso = new Date().toISOString();
+  const updates: Record<string, unknown> = { updatedAt: nowIso };
+
+  if (data.planTier !== undefined) {
+    const planTier = normalizeSaasPlanTier(data.planTier);
+    updates.planTier = planTier;
+    const defaults = SAAS_PLAN_DEFAULTS[planTier];
+    updates.maxAthletes =
+      typeof data.maxAthletes === "number" &&
+      Number.isFinite(data.maxAthletes) &&
+      data.maxAthletes >= 0
+        ? Math.floor(data.maxAthletes)
+        : defaults.maxAthletes;
+    updates.maxBranches =
+      typeof data.maxBranches === "number" &&
+      Number.isFinite(data.maxBranches) &&
+      data.maxBranches >= 0
+        ? Math.floor(data.maxBranches)
+        : defaults.maxBranches;
+  } else {
+    if (
+      typeof data.maxAthletes === "number" &&
+      Number.isFinite(data.maxAthletes) &&
+      data.maxAthletes >= 0
+    ) {
+      updates.maxAthletes = Math.floor(data.maxAthletes);
+    }
+    if (
+      typeof data.maxBranches === "number" &&
+      Number.isFinite(data.maxBranches) &&
+      data.maxBranches >= 0
+    ) {
+      updates.maxBranches = Math.floor(data.maxBranches);
+    }
+  }
+
+  if (data.subscriptionStatus !== undefined) {
+    updates.subscriptionStatus = normalizeSaasSubscriptionStatus(data.subscriptionStatus);
+  }
+
+  if (data.trialEndsAt !== undefined) {
+    updates.trialEndsAt = data.trialEndsAt === null ? null : String(data.trialEndsAt);
+  }
+
+  await tenantRef.set(updates, { merge: true });
+
+  return {
+    academyId,
+    ...updates,
+  };
+});
+
+export const inviteAcademyMember = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Authentication is required.");
+  }
+
+  const data = (request.data || {}) as Record<string, unknown>;
+  const academyId = normalizeSaasSlug(data.academyId ?? data.tenantId);
+  if (!academyId) {
+    throw new HttpsError("invalid-argument", "academyId is required.");
+  }
+
+  const isPlatformAdmin = request.auth.token?.platformAdmin === true;
+  const isTenantAdmin =
+    request.auth.token?.academyId === academyId &&
+    (request.auth.token?.role === "Academy Manager" || request.auth.token?.role === "Super Admin");
+
+  if (!isPlatformAdmin && !isTenantAdmin) {
+    throw new HttpsError(
+      "permission-denied",
+      "Insufficient permissions to invite academy members.",
+    );
+  }
+
+  const email = String(data.email ?? "")
+    .trim()
+    .toLowerCase();
+  if (!email || !email.includes("@")) {
+    throw new HttpsError("invalid-argument", "A valid email address is required.");
+  }
+
+  const name = String(data.name ?? "").trim() || email.split("@")[0] || "Academy Member";
+  const role = String(data.role ?? "Coach").trim() || "Coach";
+  const branch = String(data.branch ?? "All").trim() || "All";
+
+  const tenantRef = saasDb.collection("tenants").doc(academyId);
+  const tenantSnap = await tenantRef.get();
+  if (!tenantSnap.exists) {
+    throw new HttpsError("not-found", `Tenant "${academyId}" not found.`);
+  }
+
+  const tenantData = tenantSnap.data() || {};
+  const planTier = normalizeSaasPlanTier(tenantData.planTier);
+
+  let uid: string;
+  try {
+    const existingUser = await admin.auth().getUserByEmail(email);
+    uid = existingUser.uid;
+  } catch {
+    const createdUser = await admin.auth().createUser({
+      email,
+      displayName: name,
+      emailVerified: false,
+    });
+    uid = createdUser.uid;
+  }
+
+  const authUser = await admin.auth().getUser(uid);
+  const prevClaims = (authUser.customClaims || {}) as Record<string, unknown>;
+  await admin.auth().setCustomUserClaims(uid, {
+    ...(prevClaims.platformAdmin === true ? { platformAdmin: true } : {}),
+    academyId,
+    role,
+    planTier,
+  });
+
+  const nowIso = new Date().toISOString();
+  const batch = saasDb.batch();
+
+  batch.set(
+    saasDb.collection("userMemberships").doc(uid),
+    {
+      uid,
+      email,
+      academyId,
+      role,
+      planTier,
+      updatedAt: nowIso,
+    },
+    { merge: true },
+  );
+
+  batch.set(
+    tenantRef.collection("users").doc(uid),
+    {
+      id: uid,
+      name,
+      email,
+      role,
+      branch,
+      branchScope: branch === "All" ? "All branches" : branch,
+      active: true,
+      updatedAt: nowIso,
+    },
+    { merge: true },
+  );
+
+  const memberEmails = Array.isArray(tenantData.memberEmails)
+    ? Array.from(new Set([...tenantData.memberEmails, email]))
+    : [email];
+  const roleMap =
+    tenantData.roleMap && typeof tenantData.roleMap === "object"
+      ? { ...(tenantData.roleMap as Record<string, string>), [email]: role }
+      : { [email]: role };
+
+  batch.set(
+    tenantRef,
+    {
+      memberEmails,
+      roleMap,
+      updatedAt: nowIso,
+    },
+    { merge: true },
+  );
+
+  await batch.commit();
+
+  return {
+    academyId,
+    email,
+    name,
+    role,
+    uid,
+    invited: true,
+  };
+});

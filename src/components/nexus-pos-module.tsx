@@ -75,31 +75,32 @@ const Badge: React.FC<{
 
 const money = (amount: number) => kitMoney(amount);
 
-export const DEFAULT_LBP_PER_USD_RATE = 89500;
+export const DEFAULT_EXCHANGE_RATE = 1;
 
 export interface PosCartCalculationResult {
   subtotal: number;
   taxTotal: number;
   discount: number;
   total: number;
-  totalLbp: number;
+  totalConverted: number;
   changeDue: number;
-  changeDueLbp: number;
+  changeDueConverted: number;
 }
 
 /**
  * Pure helper for Kiosk POS cart totals, item-level & cart-level discounts,
- * tax calculation, change due, and LBP/USD conversion math.
+ * tax calculation, change due, and configurable currency conversion math.
  */
 export function calculatePosCartTotals(params: {
   cart: PosCartLineItem[];
   cartDiscount?: number;
   amountTendered?: number;
-  amountTenderedLbp?: number;
+  amountTenderedSecondary?: number;
   paymentMethod?: "Cash" | "Card" | "Charge to Account" | "Split Payment";
-  lbpRate?: number;
+  exchangeRate?: number;
 }): PosCartCalculationResult {
-  const rate = params.lbpRate && params.lbpRate > 0 ? params.lbpRate : DEFAULT_LBP_PER_USD_RATE;
+  const rate =
+    params.exchangeRate && params.exchangeRate > 0 ? params.exchangeRate : DEFAULT_EXCHANGE_RATE;
   const rawSubtotal = params.cart.reduce((sum, item) => {
     const lineGross = Math.max(0, item.quantity * item.unitPrice);
     const lineDisc = Math.min(lineGross, Math.max(0, item.itemDiscount || 0));
@@ -120,44 +121,45 @@ export function calculatePosCartTotals(params: {
   );
   const discountClamped = Math.min(rawSubtotal, Math.max(0, Number(params.cartDiscount) || 0));
   const total = Number(Math.max(0, rawSubtotal - discountClamped + taxTotal).toFixed(2));
-  const totalLbp = Math.round(total * rate);
+  const totalConverted = Number((total * rate).toFixed(2));
 
-  const tenderedUsd =
+  const tenderedBase =
     (Number(params.amountTendered) || 0) +
-    ((Number(params.amountTenderedLbp) || 0) > 0
-      ? (Number(params.amountTenderedLbp) || 0) / rate
+    ((Number(params.amountTenderedSecondary) || 0) > 0
+      ? (Number(params.amountTenderedSecondary) || 0) / rate
       : 0);
   const method = params.paymentMethod || "Cash";
   const changeDue =
-    method === "Cash" && tenderedUsd > total ? Number((tenderedUsd - total).toFixed(2)) : 0;
-  const changeDueLbp = Math.round(changeDue * rate);
+    method === "Cash" && tenderedBase > total ? Number((tenderedBase - total).toFixed(2)) : 0;
+  const changeDueConverted = Number((changeDue * rate).toFixed(2));
 
   return {
     subtotal: Number(rawSubtotal.toFixed(2)),
     taxTotal,
     discount: Number(discountClamped.toFixed(2)),
     total,
-    totalLbp,
+    totalConverted,
     changeDue,
-    changeDueLbp,
+    changeDueConverted,
   };
 }
 
 /**
- * Pure helper to convert between USD and LBP at a specified exchange rate.
+ * Pure helper to convert between base tenant currency and a secondary currency at a specified exchange rate.
  */
 export function convertPosCurrency(params: {
-  amountUsd?: number;
-  amountLbp?: number;
-  lbpRate?: number;
-}): { usd: number; lbp: number; rate: number } {
-  const rate = params.lbpRate && params.lbpRate > 0 ? params.lbpRate : DEFAULT_LBP_PER_USD_RATE;
-  if (typeof params.amountUsd === "number") {
-    const usd = Number(Math.max(0, params.amountUsd).toFixed(2));
-    return { usd, lbp: Math.round(usd * rate), rate };
+  amountBase?: number;
+  amountSecondary?: number;
+  exchangeRate?: number;
+}): { base: number; secondary: number; rate: number } {
+  const rate =
+    params.exchangeRate && params.exchangeRate > 0 ? params.exchangeRate : DEFAULT_EXCHANGE_RATE;
+  if (typeof params.amountBase === "number") {
+    const base = Number(Math.max(0, params.amountBase).toFixed(2));
+    return { base, secondary: Number((base * rate).toFixed(2)), rate };
   }
-  const lbp = Math.max(0, Math.round(params.amountLbp || 0));
-  return { usd: Number((lbp / rate).toFixed(2)), lbp, rate };
+  const secondary = Number(Math.max(0, params.amountSecondary || 0).toFixed(2));
+  return { base: Number((secondary / rate).toFixed(2)), secondary, rate };
 }
 
 /**
@@ -487,11 +489,12 @@ export const NexusPosModule: React.FC<NexusPosModuleProps> = ({
   const [linkedGymMemberId, setLinkedGymMemberId] = useState<string>("");
 
   // Payment & Split Payment State
+  const primaryCurrency = db.academy?.currency || "USD";
   const [paymentMethod, setPaymentMethod] = useState<
     "Cash" | "Card" | "Charge to Account" | "Split Payment"
   >("Cash");
-  const [tenderCurrency, setTenderCurrency] = useState<"USD" | "LBP">("USD");
-  const [lbpExchangeRate, setLbpExchangeRate] = useState<number>(89500);
+  const [tenderCurrency, setTenderCurrency] = useState<string>(primaryCurrency);
+  const [secondaryExchangeRate, setSecondaryExchangeRate] = useState<number>(1);
   const [amountTendered, setAmountTendered] = useState<string>("");
   const [splitCash, setSplitCash] = useState<number>(0);
   const [splitCard, setSplitCard] = useState<number>(0);
@@ -767,9 +770,13 @@ export const NexusPosModule: React.FC<NexusPosModuleProps> = ({
 
     const nowTime = new Date().toTimeString().slice(0, 5);
     const receiptNo = `POS-${Date.now().toString().slice(-6)}`;
-    const activeRate = tenderCurrency === "LBP" ? Math.max(1, Number(lbpExchangeRate) || 89500) : 1;
-    const txOriginalTotal =
-      tenderCurrency === "LBP" ? Math.round(cartTotals.total * activeRate) : cartTotals.total;
+    const isSecondaryCurrency = tenderCurrency !== primaryCurrency;
+    const activeRate = isSecondaryCurrency
+      ? Math.max(0.0001, Number(secondaryExchangeRate) || 1)
+      : 1;
+    const txOriginalTotal = isSecondaryCurrency
+      ? Number((cartTotals.total * activeRate).toFixed(2))
+      : cartTotals.total;
 
     const tx: PosTransaction = {
       id: `pos-tx-${Date.now()}`,
@@ -855,8 +862,9 @@ export const NexusPosModule: React.FC<NexusPosModuleProps> = ({
     }
 
     const collectedNow = Number((cartTotals.total - accountChargePortion).toFixed(2));
-    const collectedOriginal =
-      tenderCurrency === "LBP" ? Math.round(collectedNow * activeRate) : collectedNow;
+    const collectedOriginal = isSecondaryCurrency
+      ? Number((collectedNow * activeRate).toFixed(2))
+      : collectedNow;
     const ledgerEntry: LedgerEntry | undefined =
       collectedNow > 0
         ? normalizeDoubleEntryLedger({
@@ -865,7 +873,7 @@ export const NexusPosModule: React.FC<NexusPosModuleProps> = ({
             account: "Kiosk POS & Merch Sales",
             category: "Kiosk POS",
             module: "pos",
-            entry: `[Vescio Nexus POS ${receiptNo}] ${tx.customerName} (${paymentMethod}${tenderCurrency === "LBP" ? ` · ${collectedOriginal.toLocaleString()} LBP @ ${activeRate}` : ""} - ${activeBranchName})`,
+            entry: `[Vescio Nexus POS ${receiptNo}] ${tx.customerName} (${paymentMethod}${isSecondaryCurrency ? ` · ${collectedOriginal.toLocaleString()} ${tenderCurrency} @ ${activeRate}` : ""} - ${activeBranchName})`,
             memo: `[Vescio Nexus POS ${receiptNo}] ${tx.customerName}`,
             type: "Revenue",
             amount: collectedNow,
@@ -1079,10 +1087,12 @@ export const NexusPosModule: React.FC<NexusPosModuleProps> = ({
       // 4. Record reversing refund entry in Financial Ledger
       const collectedRefund = Number((tx.total - acctRefunded).toFixed(2));
       if (collectedRefund > 0) {
-        const refCurrency = tx.currency || "USD";
-        const refRate = tx.exchangeRate || (refCurrency === "LBP" ? 89500 : 1);
+        const refCurrency = tx.currency || primaryCurrency;
+        const refRate = tx.exchangeRate && tx.exchangeRate > 0 ? tx.exchangeRate : 1;
         const refOriginal =
-          refCurrency === "LBP" ? Math.round(collectedRefund * refRate) : collectedRefund;
+          refCurrency !== primaryCurrency && refRate !== 1
+            ? Number((collectedRefund * refRate).toFixed(2))
+            : collectedRefund;
         const refundLedgerEntry: LedgerEntry = normalizeDoubleEntryLedger({
           id: `led-pos-ref-${Date.now()}`,
           date: todayStr,
@@ -2052,51 +2062,55 @@ export const NexusPosModule: React.FC<NexusPosModuleProps> = ({
                 </div>
               </Field>
 
-              {/* Multi-Currency USD / LBP Tender Switcher */}
+              {/* Tenant Currency & Optional Secondary Currency Tender Selector */}
               <div className="grid grid-cols-2 items-end gap-2.5 p-2.5 rounded-xl bg-black/30 border border-ink-800">
                 <Field label="Tender Currency">
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(["USD", "LBP"] as const).map((curr) => (
-                      <button
-                        key={curr}
-                        type="button"
-                        onClick={() => setTenderCurrency(curr)}
-                        className={`h-9 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
-                          tenderCurrency === curr
-                            ? "bg-emerald-500 text-black border-emerald-400"
-                            : "bg-black/40 text-ink-300 border-ink-700 hover:text-white"
-                        }`}
-                      >
+                  <select
+                    value={tenderCurrency}
+                    onChange={(e) => {
+                      const nextCurr = e.target.value;
+                      setTenderCurrency(nextCurr);
+                      if (nextCurr === primaryCurrency) {
+                        setSecondaryExchangeRate(1);
+                      }
+                    }}
+                    className="h-9 w-full rounded-lg bg-black/40 px-2.5 text-xs font-bold text-ink-100 border border-ink-700"
+                  >
+                    {Array.from(
+                      new Set([primaryCurrency, "USD", "EUR", "GBP", "CAD", "AUD", "AED", "SAR"]),
+                    ).map((curr) => (
+                      <option key={curr} value={curr}>
                         {curr}
-                      </button>
+                      </option>
                     ))}
-                  </div>
+                  </select>
                 </Field>
-                {tenderCurrency === "LBP" ? (
-                  <Field label="LBP Rate (1 USD =)">
+                {tenderCurrency !== primaryCurrency ? (
+                  <Field label={`Rate (1 ${primaryCurrency} =)`}>
                     <Input
                       type="number"
-                      value={lbpExchangeRate}
+                      step="0.01"
+                      value={secondaryExchangeRate}
                       onChange={(e) =>
-                        setLbpExchangeRate(Math.max(1, Number(e.target.value) || 89500))
+                        setSecondaryExchangeRate(Math.max(0.0001, Number(e.target.value) || 1))
                       }
                     />
                   </Field>
                 ) : (
                   <div className="h-9 flex items-center justify-end font-mono text-[11px] text-ink-400 px-2">
-                    1 USD = {lbpExchangeRate.toLocaleString()} LBP
+                    Base: {primaryCurrency}
                   </div>
                 )}
               </div>
 
-              {tenderCurrency === "LBP" && (
+              {tenderCurrency !== primaryCurrency && (
                 <div className="px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between text-xs font-mono text-emerald-300">
-                  <span>LBP Equivalent Due:</span>
+                  <span>{tenderCurrency} Equivalent Due:</span>
                   <strong>
-                    {Math.round(
-                      cartTotals.total * (Number(lbpExchangeRate) || 89500),
+                    {Number(
+                      (cartTotals.total * (Number(secondaryExchangeRate) || 1)).toFixed(2),
                     ).toLocaleString()}{" "}
-                    LBP ({money(cartTotals.total)})
+                    {tenderCurrency} ({money(cartTotals.total)})
                   </strong>
                 </div>
               )}

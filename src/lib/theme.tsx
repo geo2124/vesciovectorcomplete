@@ -26,7 +26,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     root.classList.toggle("light", theme === "light");
     root.classList.toggle("dark", theme === "dark");
-    root.style.colorScheme = theme;
     try {
       window.localStorage.setItem(STORAGE_KEY, theme);
     } catch {

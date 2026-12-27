@@ -1,21 +1,10 @@
 // Zero-demo clean data types and baseline schema for Vescio Vector.
 
-export const MASTER_OWNER_EMAIL = "geogo3@gmail.com";
-export const DEFAULT_PROTECTED_SUPER_ADMIN_EMAILS = [
-  "geogo3@gmail.com",
-  "piakerbej@gmail.com",
-  "piakerbaje@gmail.com",
-  "jess.chakh22@gmail.com",
-];
-
-export const isMasterOwner = (email?: string | null): boolean =>
-  String(email || "")
-    .trim()
-    .toLowerCase() === MASTER_OWNER_EMAIL;
+export const DEFAULT_PROTECTED_SUPER_ADMIN_EMAILS: string[] = [];
 
 export function getStoredProtectedSuperAdminEmails(): string[] {
   if (typeof window === "undefined") {
-    return DEFAULT_PROTECTED_SUPER_ADMIN_EMAILS;
+    return [];
   }
   try {
     const raw = window.localStorage.getItem("vv_protected_super_admins");
@@ -23,19 +12,14 @@ export function getStoredProtectedSuperAdminEmails(): string[] {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
         return Array.from(
-          new Set(
-            [
-              ...DEFAULT_PROTECTED_SUPER_ADMIN_EMAILS,
-              ...parsed.map((e) => String(e).trim().toLowerCase()),
-            ].filter(Boolean),
-          ),
+          new Set(parsed.map((e) => String(e).trim().toLowerCase()).filter(Boolean)),
         );
       }
     }
   } catch {
     // fallback
   }
-  return DEFAULT_PROTECTED_SUPER_ADMIN_EMAILS;
+  return [];
 }
 
 export function isProtectedSuperAdminEmail(
@@ -45,20 +29,18 @@ export function isProtectedSuperAdminEmail(
   if (!email) return false;
   const normalized = String(email).trim().toLowerCase();
   if (!normalized) return false;
-  if (DEFAULT_PROTECTED_SUPER_ADMIN_EMAILS.includes(normalized)) return true;
   if (
     Array.isArray(customWhitelist) &&
     customWhitelist.some((e) => String(e).trim().toLowerCase() === normalized)
   ) {
     return true;
   }
-  const stored = getStoredProtectedSuperAdminEmails();
-  return stored.includes(normalized);
+  return false;
 }
 
 export interface InsuranceCompany {
   id: string;
-  name: string; // e.g., "Bankers Assurance", "Fidelity Insurance", "Adir Insurance"
+  name: string; // e.g., "Standard Sports Insurance", "Regional Athletics Coverage"
   defaultFee: number; // Default Basic Fee ($) charged to player
   defaultCost?: number; // Optional cost paid to insurance provider
   policyNotes?: string;
@@ -100,24 +82,24 @@ export const DEFAULT_PRINTING_OPTIONS: PrintingOption[] = [
 
 export const DEFAULT_INSURANCE_COMPANIES: InsuranceCompany[] = [
   {
-    id: "ins-bankers",
-    name: "Bankers Assurance",
+    id: "ins-standard",
+    name: "Standard Sports Accident Plan",
     defaultFee: 25,
     defaultCost: 15,
     policyNotes: "Standard annual sports injury coverage",
     active: true,
   },
   {
-    id: "ins-fidelity",
-    name: "Fidelity Insurance",
+    id: "ins-comprehensive",
+    name: "Comprehensive Athletics Coverage",
     defaultFee: 30,
     defaultCost: 18,
     policyNotes: "Comprehensive on-court & tournament protection",
     active: true,
   },
   {
-    id: "ins-adir",
-    name: "Adir Insurance",
+    id: "ins-youth-basic",
+    name: "Youth Athletics Accident Plan",
     defaultFee: 20,
     defaultCost: 12,
     policyNotes: "Basic youth athletics accident plan",
@@ -199,11 +181,18 @@ export const academy = {
   name: "Vescio Vector Academy",
   url: "vesciovector.com",
   plan: "Pro",
+  planTier: "pro" as const,
+  subscriptionStatus: "active" as const,
+  trialEndsAt: null as string | null,
   renews: "Annual",
   playersUsed: 0,
   playersLimit: 400,
+  maxAthletes: 400,
+  activeAthletesCount: 0,
   branchesUsed: 0,
   branchesLimit: 10,
+  maxBranches: 10,
+  activeBranchesCount: 0,
   storageUsed: 0,
   storageLimit: 50,
   sport: "Basketball" as const,
@@ -211,7 +200,7 @@ export const academy = {
   currencies: ["USD"] as string[],
   logo: null as string | null,
   supportPhone: "",
-  supportEmail: "geogo3@gmail.com",
+  supportEmail: "",
   softDeadline: 7,
   hardDeadline: 30,
   requireGameConfirmation: true,
@@ -980,7 +969,8 @@ export type CourtReservation = {
   finalTotalAmount?: number | undefined;
   paidAmount: number;
   paymentStatus: "Paid" | "Pending" | "Partial" | "Charged to Account" | "Free Pass";
-  paymentMethod?: "Cash" | "Card" | "Bank Transfer" | "Wish / OMT" | "Account Charge" | undefined;
+  paymentMethod?:
+    "Cash" | "Card" | "Bank Transfer" | "Online Payment" | "Account Charge" | undefined;
   // Booking Type & Recurrence Fields
   bookingType?: "walk_in" | "recurring" | undefined;
   recurrenceMode?: "single" | "weeks" | "continuous" | "single_materialized" | undefined;
@@ -1602,7 +1592,7 @@ export type PosTransaction = {
   splitAccountAmount?: number | undefined;
   amountTendered?: number | undefined;
   changeDue?: number | undefined;
-  currency?: "USD" | "LBP" | undefined;
+  currency?: string | undefined;
   originalAmount?: number | undefined;
   exchangeRate?: number | undefined;
   status: "Completed" | "Refunded";

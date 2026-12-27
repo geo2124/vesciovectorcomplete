@@ -32,6 +32,8 @@ import {
   type LedgerEntry,
 } from "./data-store";
 import { logSystemError } from "./error-logger";
+import { stripProtectedTenantFields } from "./saas-tenant";
+import { isDemoMode } from "./demo-config";
 
 function isFirestoreFieldValue(val: unknown): boolean {
   if (typeof val !== "object" || val === null) return false;
@@ -294,6 +296,7 @@ export async function atomicSetItem(
   id: string,
   rawData: Record<string, unknown> | unknown,
 ) {
+  if (isDemoMode()) return;
   const data = stripSensitiveUserFields(collectionName, rawData);
   const docId =
     collectionName === "users" &&
@@ -354,46 +357,11 @@ export async function atomicSetItem(
     }
     if (Object.keys(usernameMapUpdates).length > 0) {
       rootUpdates.usernameMap = usernameMapUpdates;
-      await setDoc(
-        doc(firestore, "tenants", tenantId, "public", "auth_lookup"),
-        { usernameMap: usernameMapUpdates },
-        { merge: true },
-      ).catch(() => {});
     }
     if (Object.keys(rootUpdates).length > 0) {
       await setDoc(doc(firestore, "tenants", tenantId), rootUpdates, { merge: true }).catch(
         () => {},
       );
-    }
-    const roleUpper = String(userObj.role || "")
-      .trim()
-      .toUpperCase()
-      .replace(/[\s-]+/g, "_");
-    const emailCheck = String(userObj.email || "")
-      .trim()
-      .toLowerCase();
-    if (
-      roleUpper === "SUPER_ADMIN" ||
-      roleUpper === "ACADEMY_MANAGER" ||
-      emailCheck === "geogo3@gmail.com"
-    ) {
-      await setDoc(
-        doc(firestore, "users", docId),
-        sanitizeForFirestore(
-          {
-            ...(data as Record<string, unknown>),
-            id: docId,
-            uid: docId,
-            authUid: docId,
-            role: "SUPER_ADMIN",
-            uiRole: "Super Admin",
-            tenantId,
-            active: true,
-          },
-          false,
-        ),
-        { merge: true },
-      ).catch(() => {});
     }
   }
 }
@@ -407,6 +375,7 @@ export async function atomicUpdateItem(
   id: string,
   rawData: Record<string, unknown>,
 ) {
+  if (isDemoMode()) return;
   const data = stripSensitiveUserFields(collectionName, rawData);
   const docId =
     collectionName === "users" &&
@@ -470,46 +439,11 @@ export async function atomicUpdateItem(
     }
     if (Object.keys(usernameMapUpdates).length > 0) {
       rootUpdates.usernameMap = usernameMapUpdates;
-      await setDoc(
-        doc(firestore, "tenants", tenantId, "public", "auth_lookup"),
-        { usernameMap: usernameMapUpdates },
-        { merge: true },
-      ).catch(() => {});
     }
     if (Object.keys(rootUpdates).length > 0) {
       await setDoc(doc(firestore, "tenants", tenantId), rootUpdates, { merge: true }).catch(
         () => {},
       );
-    }
-    const roleUpper = String(userObj.role || "")
-      .trim()
-      .toUpperCase()
-      .replace(/[\s-]+/g, "_");
-    const emailCheck = String(userObj.email || "")
-      .trim()
-      .toLowerCase();
-    if (
-      roleUpper === "SUPER_ADMIN" ||
-      roleUpper === "ACADEMY_MANAGER" ||
-      emailCheck === "geogo3@gmail.com"
-    ) {
-      await setDoc(
-        doc(firestore, "users", docId),
-        sanitizeForFirestore(
-          {
-            ...data,
-            id: docId,
-            uid: docId,
-            authUid: docId,
-            role: "SUPER_ADMIN",
-            uiRole: "Super Admin",
-            tenantId,
-            active: true,
-          },
-          false,
-        ),
-        { merge: true },
-      ).catch(() => {});
     }
   }
 }
@@ -522,6 +456,7 @@ export async function removeTenantUserAccess(
   tenantId: string,
   user: { email?: string; username?: string; authUid?: string; id?: string },
 ) {
+  if (isDemoMode()) return;
   const roleMapUpdates: Record<string, unknown> = {};
   const usernameMapUpdates: Record<string, unknown> = {};
   const rootUpdates: Record<string, unknown> = {};
@@ -551,11 +486,6 @@ export async function removeTenantUserAccess(
   }
   if (Object.keys(usernameMapUpdates).length > 0) {
     rootUpdates.usernameMap = usernameMapUpdates;
-    await setDoc(
-      doc(firestore, "tenants", tenantId, "public", "auth_lookup"),
-      { usernameMap: usernameMapUpdates },
-      { merge: true },
-    ).catch(() => {});
   }
   if (Object.keys(rootUpdates).length > 0) {
     await setDoc(doc(firestore, "tenants", tenantId), rootUpdates, { merge: true }).catch(() => {});
@@ -571,6 +501,7 @@ export async function atomicDeleteItem(
   id: string,
   userInfo?: { email?: string; username?: string; authUid?: string; id?: string },
 ) {
+  if (isDemoMode()) return;
   const docRef = doc(firestore, "tenants", tenantId, collectionName, id);
   try {
     await deleteDoc(docRef);
@@ -607,6 +538,7 @@ export async function atomicRecordAttendance(
   timestamp?: string | number,
   metadata?: AttendanceRecordMetadata,
 ) {
+  if (isDemoMode()) return;
   const ts = timestamp ? String(timestamp) : new Date().toISOString();
   const normalizedStatus = status.toLowerCase() as "present" | "absent" | "excused";
   const capitalizedStatus = (normalizedStatus.charAt(0).toUpperCase() +
@@ -655,10 +587,19 @@ export async function atomicRecordAttendance(
  * Writes to the canonical /tenants/{tenantId} document (top-level + nested academy map)
  * and keeps /tenants/{tenantId}/settings/academy synchronized so listeners never read stale blank data.
  */
-export async function atomicUpdateAcademy(tenantId: string, data: Record<string, unknown>) {
+export async function atomicUpdateAcademy(
+  tenantId: string,
+  data: Record<string, unknown>,
+  options?: { allowProtectedFields?: boolean },
+) {
+  if (isDemoMode()) return;
   const docRef = doc(firestore, "tenants", tenantId);
   const { sanitizedAcademy, extractedSecrets } = extractAndStripAcademySecrets(data);
-  const cleaned = cleanFirestoreData(sanitizedAcademy);
+  const fieldSafeAcademy = stripProtectedTenantFields(
+    sanitizedAcademy,
+    Boolean(options?.allowProtectedFields),
+  );
+  const cleaned = cleanFirestoreData(fieldSafeAcademy);
   const rootOnlyFields = [
     "academy",
     "ageCategoryRules",
@@ -671,6 +612,9 @@ export async function atomicUpdateAcademy(tenantId: string, data: Record<string,
     if (field in cleaned) {
       delete (cleaned as Record<string, unknown>)[field];
     }
+  }
+  if (Object.keys(cleaned).length === 0 && Object.keys(extractedSecrets).length === 0) {
+    return;
   }
   try {
     if (Object.keys(extractedSecrets).length > 0) {
@@ -725,7 +669,7 @@ export interface InvoiceBatchItem {
  * Handled in chunks of max 200 items (400 ops) to strictly respect Firestore's 500-op batch limit.
  */
 export async function atomicGenerateMonthlyInvoices(tenantId: string, items: InvoiceBatchItem[]) {
-  if (items.length === 0) return;
+  if (isDemoMode() || items.length === 0) return;
 
   const CHUNK_SIZE = 200;
   for (let i = 0; i < items.length; i += CHUNK_SIZE) {
@@ -765,6 +709,7 @@ export async function atomicProcessMerchandiseTransaction(
   tenantId: string,
   payload: MerchandiseTransactionPayload,
 ) {
+  if (isDemoMode()) return;
   const batch = writeBatch(firestore);
 
   // 1. Stock updates (including structured variant array quantities)
@@ -824,6 +769,7 @@ export async function atomicProcessInvoicePayment(
   },
   ledgerEntry?: Record<string, unknown> & { id: string },
 ) {
+  if (isDemoMode()) return;
   const batch = writeBatch(firestore);
   const invoiceRef = doc(firestore, "tenants", tenantId, "invoices", invoiceId);
   batch.set(invoiceRef, cleanFirestoreData(updatedInvoice), { merge: true });
@@ -925,7 +871,13 @@ function hasItemChanged(curr: unknown, next: unknown): boolean {
  * Synchronizes differences between state trees to Firestore with chunked batches (max 450 ops/batch)
  * and direct atomic writes when only a single entity changed.
  */
-export async function syncToFirestore(tenantId: string, current: DB, next: DB) {
+export async function syncToFirestore(
+  tenantId: string,
+  current: DB,
+  next: DB,
+  options?: { allowProtectedFields?: boolean },
+) {
+  if (isDemoMode()) return;
   type PendingOp =
     { type: "set"; path: string[]; data: unknown } | { type: "delete"; path: string[] };
 
@@ -1025,7 +977,7 @@ export async function syncToFirestore(tenantId: string, current: DB, next: DB) {
     }
   }
 
-  // SEC-02: Maintain memberEmails, roleMap, and usernameMap on tenant root and public/auth_lookup when users slice changes, cleaning up deleted users
+  // SEC-02: Maintain memberEmails, roleMap, and usernameMap on tenant root when users slice changes, cleaning up deleted users
   if (current.users !== next.users && !isDeepEqual(current.users, next.users)) {
     const memberEmails = Array.from(
       new Set(
@@ -1092,11 +1044,6 @@ export async function syncToFirestore(tenantId: string, current: DB, next: DB) {
       path: [],
       data: { memberEmails, roleMap, usernameMap },
     });
-    pendingOps.push({
-      type: "set",
-      path: ["public", "auth_lookup"],
-      data: { usernameMap },
-    });
   }
 
   // Diff singletons with structural equality
@@ -1120,8 +1067,12 @@ export async function syncToFirestore(tenantId: string, current: DB, next: DB) {
         }),
       });
     }
+    const fieldSafeAcademy = stripProtectedTenantFields(
+      sanitizedAcademy,
+      Boolean(options?.allowProtectedFields),
+    );
     const cleanedAcademy = cleanFirestoreData({
-      ...sanitizedAcademy,
+      ...fieldSafeAcademy,
       playersUsed: next.players.length,
       playersCount: next.players.length,
       branchesUsed: next.branches.length,
@@ -1317,6 +1268,10 @@ export async function dispatchAcademyNotification(
     dismissedBy: Array.isArray(notification.dismissedBy) ? notification.dismissedBy : [],
   });
 
+  if (isDemoMode()) {
+    return fullNotification;
+  }
+
   const docRef = doc(firestore, "tenants", tenantId, "notifications", id);
   await setDoc(docRef, fullNotification);
   return fullNotification;
@@ -1332,7 +1287,7 @@ export async function markNotificationRead(
   notificationId: string,
   userId: string,
 ): Promise<void> {
-  if (!tenantId || !notificationId || !userId) return;
+  if (isDemoMode() || !tenantId || !notificationId || !userId) return;
   const docRef = doc(firestore, "tenants", tenantId, "notifications", notificationId);
   await updateDoc(docRef, {
     readBy: arrayUnion(userId),
@@ -1347,7 +1302,7 @@ export async function markAllNotificationsRead(
   notificationIds: string[],
   userId: string,
 ): Promise<void> {
-  if (!tenantId || !notificationIds.length || !userId) return;
+  if (isDemoMode() || !tenantId || !notificationIds.length || !userId) return;
   const CHUNK_SIZE = 450;
   for (let i = 0; i < notificationIds.length; i += CHUNK_SIZE) {
     const chunk = notificationIds.slice(i, i + CHUNK_SIZE);
@@ -1370,7 +1325,7 @@ export async function dismissAcademyNotification(
   notificationId: string,
   userId: string = "current-user",
 ): Promise<void> {
-  if (!tenantId || !notificationId || !userId) return;
+  if (isDemoMode() || !tenantId || !notificationId || !userId) return;
   const docRef = doc(firestore, "tenants", tenantId, "notifications", notificationId);
   await updateDoc(docRef, {
     dismissedBy: arrayUnion(userId),
@@ -1385,7 +1340,7 @@ export async function dismissAllAcademyNotifications(
   notificationIds: string[],
   userId: string,
 ): Promise<void> {
-  if (!tenantId || !notificationIds.length || !userId) return;
+  if (isDemoMode() || !tenantId || !notificationIds.length || !userId) return;
   const CHUNK_SIZE = 450;
   for (let i = 0; i < notificationIds.length; i += CHUNK_SIZE) {
     const chunk = notificationIds.slice(i, i + CHUNK_SIZE);
@@ -1414,7 +1369,7 @@ export async function atomicUpdatePlayerStatuses(
     idleMissedSessionIds?: string[];
   }[],
 ): Promise<void> {
-  if (!tenantId || !updates.length) return;
+  if (isDemoMode() || !tenantId || !updates.length) return;
   const CHUNK_SIZE = 450;
   for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
     const chunk = updates.slice(i, i + CHUNK_SIZE);
@@ -1442,7 +1397,7 @@ export async function recordCronLog(
   tenantId: string,
   log: Record<string, unknown> & { id: string },
 ): Promise<void> {
-  if (!tenantId || !log.id) return;
+  if (isDemoMode() || !tenantId || !log.id) return;
   const docRef = doc(firestore, "tenants", tenantId, "cron_logs", log.id);
   await setDoc(docRef, cleanFirestoreData(log), { merge: true });
 }
@@ -1506,6 +1461,13 @@ export async function atomicRunBranchTransaction(
   fallbackBranch: Branch,
   updaterFn: (currentBranch: Branch) => Branch,
 ): Promise<Branch> {
+  if (isDemoMode()) {
+    const updatedRaw = updaterFn(fallbackBranch);
+    return capBranchSubArrays({
+      ...updatedRaw,
+      id: branchId,
+    } as unknown as Record<string, unknown>) as unknown as Branch;
+  }
   const branchRef = doc(firestore, "tenants", tenantId, "branches", branchId);
   try {
     return await runTransaction(firestore, async (tx) => {
@@ -1618,6 +1580,9 @@ export async function atomicBookCourtReservationTransaction(params: {
   } = params;
 
   if (!reservationsToSave.length) return [];
+  if (isDemoMode()) {
+    return reservationsToSave;
+  }
 
   try {
     return await runTransaction(firestore, async (tx) => {
@@ -1844,6 +1809,33 @@ export async function atomicBookPhysioAppointmentTransaction(params: {
     linkedTreatmentSession,
   } = params;
 
+  if (isDemoMode()) {
+    const appointments = fallbackBranch.physioAppointments || [];
+    const existsInBranch = appointments.some((a) => a.id === appointment.id);
+    const nextAppointments = existsInBranch
+      ? appointments.map((a) => (a.id === appointment.id ? appointment : a))
+      : [...appointments, appointment];
+    const updatedBranch = capBranchSubArrays({
+      ...fallbackBranch,
+      physioAppointments: nextAppointments,
+      id: branchId,
+    } as unknown as Record<string, unknown>) as unknown as Branch;
+    const updatedPatient =
+      patientId && linkedTreatmentSession && fallbackPatient
+        ? {
+            ...fallbackPatient,
+            treatmentSessions: [
+              linkedTreatmentSession,
+              ...(fallbackPatient.treatmentSessions || []).filter(
+                (s) => s.id !== linkedTreatmentSession.id,
+              ),
+            ],
+            updatedAt: new Date().toISOString(),
+          }
+        : undefined;
+    return { updatedBranch, updatedPatient };
+  }
+
   const branchRef = doc(firestore, "tenants", tenantId, "branches", branchId);
   const patientRef =
     patientId && linkedTreatmentSession
@@ -2015,6 +2007,14 @@ export async function atomicCompletePosSaleTransaction(params: {
     ledgerEntry,
     staffName,
   } = params;
+
+  if (isDemoMode()) {
+    return {
+      updatedBranch: fallbackBranch,
+      updatedCatalogItems: Array.from(catalogItemsMap.values()),
+      updatedStockItems: Array.from(stockItemsMap.values()),
+    };
+  }
 
   const branchRef = doc(firestore, "tenants", tenantId, "branches", branchId);
   const txRef = doc(firestore, "tenants", tenantId, "posTransactions", transaction.id);
@@ -2322,6 +2322,13 @@ export async function atomicGymCheckInTransaction(params: {
     checkInTime,
   } = params;
 
+  if (isDemoMode()) {
+    return {
+      updatedBranch: fallbackBranch,
+      updatedMember: client || undefined,
+    };
+  }
+
   const branchRef = doc(firestore, "tenants", tenantId, "branches", branchId);
   const memberRef = client ? doc(firestore, "tenants", tenantId, "gymMembers", client.id) : null;
 
@@ -2536,7 +2543,7 @@ export async function atomicBatchSaveEntities(
     merge?: boolean;
   }>,
 ): Promise<void> {
-  if (!operations || operations.length === 0) return;
+  if (isDemoMode() || !operations || operations.length === 0) return;
 
   try {
     const CHUNK_SIZE = 400;

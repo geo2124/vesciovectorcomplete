@@ -301,10 +301,6 @@ service cloud.firestore {
       allow write: if isSignedIn() && isMasterOwner();
     }
 
-    match /platformClients/{clientId} {
-      allow read, write: if isSignedIn() && isMasterOwner();
-    }
-
     match /master_console/{docId} {
       allow read, write: if isSignedIn() && isMasterOwner();
       match /{subcollection=**} {

@@ -11,8 +11,8 @@ import {
 const makeBranch = (overrides: Partial<Branch> = {}): Branch => ({
   id: "br-1",
   name: "Downtown Arena",
-  city: "Beirut",
-  address: "Downtown Beirut",
+  city: "Metro City",
+  address: "100 Arena Way",
   courtsCount: 2,
   courts: [
     {

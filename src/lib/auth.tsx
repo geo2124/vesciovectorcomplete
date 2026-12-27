@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   User,
   getAuth,
@@ -11,27 +11,30 @@ import {
   browserPopupRedirectResolver,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
-  signInAnonymously,
   signOut,
 } from "firebase/auth";
 import { initializeApp, getApps } from "firebase/app";
-import {
-  doc,
-  setDoc,
-  getDoc,
-  getDocs,
-  deleteDoc,
-  collection,
-  query,
-  where,
-} from "firebase/firestore";
-import { auth, db } from "./firebase";
-import firebaseConfig from "../../firebase-applet-config.json";
-import { seedUsers, type UserAccount } from "./auth-users";
-import { isProtectedSuperAdminEmail, type Coach } from "./mock-data";
-import { getTenantSlug, isRbaDemoLocked, setRbaDemoLocked, setTenantSlug } from "./utils";
-import { MAIN_ADMIN_ALLOWLIST, isAllowedMainAdminEmail, isRbaDemoHost } from "./demo-config";
-import { toast } from "sonner";
+import { doc, getDoc, setDoc } from "firebase/firestore";
+import { auth, db, firebaseConfig } from "./firebase";
+import { isDemoMode } from "./demo-config";
+import { DEMO_ACADEMY_ID, DEMO_ROLE_PRESETS, type DemoRoleKey } from "./demo-dataset";
+import type { UserAccount } from "./auth-users";
+import type { Coach } from "./mock-data";
+import { clearTenantSlug, getTenantSlug, normalizeTenantSlug, setTenantSlug } from "./utils";
+
+export type AuthClaims = {
+  platformAdmin: boolean;
+  academyId: string | null;
+  role: string | null;
+  planTier: string | null;
+};
+
+const EMPTY_CLAIMS: AuthClaims = {
+  platformAdmin: false,
+  academyId: null,
+  role: null,
+  planTier: null,
+};
 
 type AuthContextType = {
   user: User | null;
@@ -40,13 +43,22 @@ type AuthContextType = {
   userRole?: string;
   userBranch?: string;
   tenantId: string;
+  academyId: string | null;
+  claims: AuthClaims;
+  isPlatformAdmin: boolean;
+  hasNoWorkspace: boolean;
   isDemoLocked: boolean;
+  isDemoSession: boolean;
+  demoRole: DemoRoleKey;
+  switchDemoRole: (role: DemoRoleKey) => void;
   loading: boolean;
-  ensureRbaDemoAnonymousAuth: () => Promise<User | null>;
+  refreshClaims: () => Promise<AuthClaims>;
+  setActiveTenant: (slug: string) => void;
   signInWithGoogle: () => Promise<{
     success: boolean;
     user?: User;
     resolvedUser?: UserAccount;
+    hasNoWorkspace?: boolean;
     message?: string;
     errorCode?: string;
   }>;
@@ -56,9 +68,14 @@ type AuthContextType = {
   signInWithPassword: (
     usernameOrEmail: string,
     passwordAttempt: string,
-    users: UserAccount[],
+    users?: UserAccount[],
     coaches?: Partial<Coach>[],
-  ) => Promise<{ success: boolean; message?: string; user?: UserAccount }>;
+  ) => Promise<{
+    success: boolean;
+    message?: string;
+    user?: UserAccount;
+    hasNoWorkspace?: boolean;
+  }>;
   registerWithPassword: (
     account: {
       name: string;
@@ -87,16 +104,16 @@ export async function provisionFirebaseAuthUser(
     return { success: false, message: "Window is not defined." };
   }
   const rawEmail = email.trim().toLowerCase();
-  const normalizedEmail = rawEmail.includes("@")
-    ? rawEmail
-    : `${rawEmail}@${getTenantSlug()}.academy`;
+  if (!rawEmail.includes("@")) {
+    return { success: false, message: "A valid email address is required." };
+  }
   const secondaryAppName = "secondary-auth-provisioner";
   const existingApp = getApps().find((a) => a.name === secondaryAppName);
   const secondaryApp = existingApp || initializeApp(firebaseConfig, secondaryAppName);
   const secondaryAuth = getAuth(secondaryApp);
 
   try {
-    const cred = await createUserWithEmailAndPassword(secondaryAuth, normalizedEmail, password);
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, rawEmail, password);
     const uid = cred.user.uid;
     await signOut(secondaryAuth);
     return { success: true, uid };
@@ -104,16 +121,11 @@ export async function provisionFirebaseAuthUser(
     const fbErr = err as { code?: string; message?: string };
     if (fbErr?.code === "auth/email-already-in-use") {
       try {
-        const existingCred = await signInWithEmailAndPassword(
-          secondaryAuth,
-          normalizedEmail,
-          password,
-        );
+        const existingCred = await signInWithEmailAndPassword(secondaryAuth, rawEmail, password);
         const uid = existingCred.user.uid;
         await signOut(secondaryAuth);
         return { success: true, uid };
       } catch {
-        // User account already exists in Firebase Auth; link existing email cleanly
         await signOut(secondaryAuth).catch(() => {});
         return { success: true };
       }
@@ -134,34 +146,47 @@ function stripPassword(user: UserAccount): UserAccount {
 
 export function normalizeUiRole(role?: string | null): string {
   if (!role) return "Staff";
-  const upper = role.trim().toUpperCase();
-  if (upper === "SUPER_ADMIN" || upper === "SUPER ADMIN") return "Super Admin";
-  return role;
+  const normalized = role
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  switch (normalized) {
+    case "owner":
+    case "super_admin":
+      return "Super Admin";
+    case "admin":
+    case "academy_manager":
+    case "tenant_admin":
+    case "academy_director":
+      return "Academy Manager";
+    case "branch_manager":
+      return "Branch Manager";
+    case "technical_director":
+      return "Technical Director";
+    case "accountant":
+      return "Accountant";
+    case "coach":
+      return "Coach";
+    case "staff":
+      return "Staff";
+    default:
+      return role.trim();
+  }
 }
 
-export function isSuperAdminRoleOrEmail(role?: string | null, email?: string | null): boolean {
+export function isSuperAdminRoleOrEmail(role?: string | null, _email?: string | null): boolean {
   const normRole = normalizeUiRole(role);
-  return (
-    normRole === "Super Admin" ||
-    role === "SUPER_ADMIN" ||
-    Boolean(email && isProtectedSuperAdminEmail(email.trim().toLowerCase()))
-  );
+  return normRole === "Super Admin";
 }
 
-export function isTenantAdminRoleOrEmail(role?: string | null, email?: string | null): boolean {
+export function isTenantAdminRoleOrEmail(role?: string | null, _email?: string | null): boolean {
   const normRole = normalizeUiRole(role);
-  return (
-    isSuperAdminRoleOrEmail(role, email) ||
-    normRole === "Academy Manager" ||
-    role === "ACADEMY_MANAGER" ||
-    role === "academy_manager"
-  );
+  return normRole === "Super Admin" || normRole === "Academy Manager";
 }
 
 /**
- * Automatically bootstraps/upserts the current authenticated admin user's `users/{uid}` document
- * and tenant `/tenants/{tenantId}/users/{uid}` document without exposing password or passwordHash fields.
- * Restricted strictly to authorized tenant admins / super admins.
+ * Syncs verified tenant user profile fields inside `/tenants/{tenantId}/users/{uid}`.
+ * Never writes to root `/users/{uid}` or `/tenants/{tenantId}/public/auth_lookup`.
  */
 export async function bootstrapFirestoreUserDocument(
   tenantId: string,
@@ -169,43 +194,22 @@ export async function bootstrapFirestoreUserDocument(
   userAccount: UserAccount,
   permissions?: unknown,
 ): Promise<void> {
-  if (!db || !uid) return;
+  if (isDemoMode() || !db || !uid || !tenantId) return;
   const cleanUser = stripPassword(userAccount);
-  const emailLower = (cleanUser.email || "").trim().toLowerCase();
-  const isSuperAdmin = isSuperAdminRoleOrEmail(cleanUser.role, emailLower);
-  const isTenantAdmin = isTenantAdminRoleOrEmail(cleanUser.role, emailLower);
-  const firestoreRole = isSuperAdmin ? "SUPER_ADMIN" : cleanUser.role || "Staff";
-  const uiRole = isSuperAdmin ? "Super Admin" : normalizeUiRole(cleanUser.role);
-
+  const isTenantAdmin = isTenantAdminRoleOrEmail(cleanUser.role);
   if (!isTenantAdmin) {
     return;
   }
 
-  const rootUserPayload: Record<string, unknown> = {
-    ...cleanUser,
-    id: uid,
-    uid,
-    authUid: uid,
-    role: firestoreRole,
-    uiRole,
-    active: cleanUser.active !== false,
-    updatedAt: new Date().toISOString(),
-    ...(permissions ? { permissions } : {}),
-  };
-  delete rootUserPayload.password;
-  delete rootUserPayload.passwordHash;
-
-  if (isSuperAdmin) {
-    await setDoc(doc(db, "users", uid), rootUserPayload, { merge: true }).catch(() => {});
-  }
-
+  const uiRole = normalizeUiRole(cleanUser.role);
   const tenantUserPayload: Record<string, unknown> = {
     ...cleanUser,
     id: uid,
     authUid: uid,
-    role: isSuperAdmin ? "SUPER_ADMIN" : uiRole,
+    role: uiRole,
     uiRole,
     active: cleanUser.active !== false,
+    updatedAt: new Date().toISOString(),
     ...(permissions ? { permissions } : {}),
   };
   delete tenantUserPayload.password;
@@ -214,36 +218,20 @@ export async function bootstrapFirestoreUserDocument(
   await setDoc(doc(db, "tenants", tenantId, "users", uid), tenantUserPayload, {
     merge: true,
   }).catch(() => {});
-
-  const unameLower = (cleanUser.username || (emailLower ? emailLower.split("@")[0] : "") || "")
-    .trim()
-    .toLowerCase();
-  await setDoc(
-    doc(db, "tenants", tenantId),
-    {
-      roleMap: {
-        [uid]: firestoreRole,
-        ...(emailLower ? { [emailLower]: firestoreRole } : {}),
-      },
-      ...(unameLower && emailLower ? { usernameMap: { [unameLower]: emailLower } } : {}),
-    },
-    { merge: true },
-  ).catch(() => {});
-
-  if (unameLower && emailLower) {
-    await setDoc(
-      doc(db, "tenants", tenantId, "public", "auth_lookup"),
-      { usernameMap: { [unameLower]: emailLower } },
-      { merge: true },
-    ).catch(() => {});
-  }
 }
 
+/**
+ * Auth bypass for local/CI Playwright tests.
+ * Hard-disabled in all production builds (`import.meta.env.PROD === true`).
+ */
 export function isE2EBypassEnabled(): boolean {
+  if (import.meta.env.PROD) {
+    return false;
+  }
   if (import.meta.env.VITE_E2E_BYPASS_AUTH === "true") {
     return true;
   }
-  if (!import.meta.env.PROD && typeof window !== "undefined") {
+  if (typeof window !== "undefined") {
     try {
       return window.localStorage.getItem("vv_e2e_bypass_auth") === "true";
     } catch {
@@ -254,11 +242,11 @@ export function isE2EBypassEnabled(): boolean {
 }
 
 const DEFAULT_E2E_BYPASS_USER: UserAccount = {
-  id: "admin-1",
-  authUid: "admin-1",
-  email: "geogo3@gmail.com",
-  username: "geogo3",
-  name: "Georges Khoury",
+  id: "e2e-admin",
+  authUid: "e2e-admin",
+  email: "e2e.admin@vescio.test",
+  username: "e2e_admin",
+  name: "E2E Admin",
   role: "Super Admin",
   branch: "All",
   branchScope: "All branches",
@@ -266,71 +254,36 @@ const DEFAULT_E2E_BYPASS_USER: UserAccount = {
   method: "Password",
 };
 
-function resolveStoredOrDefaultE2EUser(): UserAccount {
+function resolveE2ETestUser(): UserAccount {
+  if (import.meta.env.PROD) {
+    return DEFAULT_E2E_BYPASS_USER;
+  }
   if (typeof window !== "undefined") {
     try {
       const explicitRoleOverride = window.localStorage.getItem("e2e_test_role")?.trim();
       const explicitBranchOverride = window.localStorage.getItem("e2e_test_branch")?.trim();
-      const raw =
-        window.localStorage.getItem("vv_auth_session_user") ||
-        window.sessionStorage.getItem("vv_auth_session_user");
-      if (raw || explicitRoleOverride) {
-        const parsed = raw ? (JSON.parse(raw) as Partial<UserAccount>) : {};
-        const requestedRoleRaw = explicitRoleOverride || parsed.role || "Super Admin";
-        const normalizedRequestedRole = normalizeUiRole(requestedRoleRaw);
-        const isRequestedSuperAdmin =
-          normalizedRequestedRole === "Super Admin" ||
-          requestedRoleRaw.toLowerCase() === "super_admin";
-
-        let email = (parsed.email || DEFAULT_E2E_BYPASS_USER.email).trim();
-        if (!isRequestedSuperAdmin && isProtectedSuperAdminEmail(email)) {
-          const slug = normalizedRequestedRole.toLowerCase().replace(/[^a-z0-9]+/g, ".");
-          email = `e2e.${slug}@vescio.test`;
-        }
-
-        const role = isRequestedSuperAdmin
-          ? "Super Admin"
-          : isSuperAdminRoleOrEmail(normalizedRequestedRole, email)
-            ? "Super Admin"
-            : normalizedRequestedRole;
-
+      if (explicitRoleOverride || explicitBranchOverride) {
+        const role = normalizeUiRole(explicitRoleOverride || "Super Admin");
         const branch =
           explicitBranchOverride ||
-          parsed.branch ||
           (role === "Branch Manager" || role === "Coach" || role === "Staff" ? "HQ" : "All");
         const branchScope =
-          parsed.branchScope ||
-          (branch !== "All" && (role === "Branch Manager" || role === "Coach" || role === "Staff")
-            ? "Assigned branch only"
-            : "All branches");
-
-        const normalized: UserAccount = {
+          branch !== "All" && (role === "Branch Manager" || role === "Coach" || role === "Staff")
+            ? ("Assigned branch only" as const)
+            : ("All branches" as const);
+        const slug = role.toLowerCase().replace(/[^a-z0-9]+/g, ".");
+        return {
           ...DEFAULT_E2E_BYPASS_USER,
-          ...parsed,
-          id:
-            parsed.id && (!isProtectedSuperAdminEmail(email) || isRequestedSuperAdmin)
-              ? parsed.id
-              : `e2e-${role.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-          authUid:
-            parsed.authUid && (!isProtectedSuperAdminEmail(email) || isRequestedSuperAdmin)
-              ? parsed.authUid
-              : `e2e-${role.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-          email,
+          id: `e2e-${slug}`,
+          authUid: `e2e-${slug}`,
+          email: `e2e.${slug}@vescio.test`,
+          username: `e2e_${slug}`,
+          name: `E2E ${role}`,
           role,
           branch,
           branchScope,
-          active: parsed.active !== false,
-          method: parsed.method || "Password",
         };
-        window.localStorage.setItem("vv_auth_session_user", JSON.stringify(normalized));
-        window.sessionStorage.setItem("vv_auth_session_user", JSON.stringify(normalized));
-        return normalized;
       }
-      window.localStorage.setItem("vv_auth_session_user", JSON.stringify(DEFAULT_E2E_BYPASS_USER));
-      window.sessionStorage.setItem(
-        "vv_auth_session_user",
-        JSON.stringify(DEFAULT_E2E_BYPASS_USER),
-      );
     } catch {
       // ignore storage errors
     }
@@ -338,459 +291,400 @@ function resolveStoredOrDefaultE2EUser(): UserAccount {
   return DEFAULT_E2E_BYPASS_USER;
 }
 
-export function isRbaDemoSandboxActive(): boolean {
-  if (typeof window === "undefined") return false;
+function purgeLegacyClientSessionKeys(): void {
+  if (typeof window === "undefined") return;
   try {
-    if (isRbaDemoLocked()) return true;
-    return (
-      getTenantSlug() === "rba-demo" && window.localStorage.getItem("vv_rba_demo_active") === "true"
-    );
+    window.localStorage.removeItem("vv_auth_session_user");
+    window.sessionStorage.removeItem("vv_auth_session_user");
+    window.localStorage.removeItem("vescio_active_password_user");
+    window.localStorage.removeItem("vv-password-user");
   } catch {
-    return false;
+    // ignore storage errors
   }
 }
 
-let pendingAnonymousAuthPromise: Promise<User | null> | null = null;
+function extractClaimsFromToken(claims: Record<string, unknown>): AuthClaims {
+  const platformAdmin = claims.platformAdmin === true;
+  const rawAcademyId = typeof claims.academyId === "string" ? claims.academyId.trim() : "";
+  const academyId = rawAcademyId ? normalizeTenantSlug(rawAcademyId) || null : null;
+  const role = typeof claims.role === "string" && claims.role.trim() ? claims.role.trim() : null;
+  const planTier =
+    typeof claims.planTier === "string" && claims.planTier.trim() ? claims.planTier.trim() : null;
+  return { platformAdmin, academyId, role, planTier };
+}
+
+type ResolvedSession = {
+  claims: AuthClaims;
+  activeTenantId: string;
+  profile: UserAccount | null;
+  hasNoWorkspace: boolean;
+};
 
 /**
- * Locks the current browser session to `tenantId: "rba-demo"` and `isDemoLocked: true` in `sessionStorage`,
- * and silently calls Firebase `signInAnonymously(auth)` if not already authenticated so the RBA tester gets
- * a real Firebase Auth session with zero login screen.
+ * Claims-first post-login tenant & role resolution:
+ * 1. Calls `getIdTokenResult(true)` to read verified Custom Claims (`platformAdmin`, `academyId`, `role`, `planTier`).
+ * 2. If `academyId` is absent on the token, falls back strictly to reading `/userMemberships/{uid}`
+ *    (read-only doc written by Cloud Functions) and triggers a token refresh.
+ * 3. Never falls back to hardcoded tenants, hostname guessing, unauthenticated `auth_lookup`, or client-mutable storage.
+ * 4. Derives the active tenant user profile strictly from verified claims + `/tenants/{academyId}/users/{uid}`.
  */
-export async function ensureRbaDemoAnonymousAuth(): Promise<User | null> {
-  if (typeof window !== "undefined") {
-    setRbaDemoLocked(true);
-    setTenantSlug("rba-demo");
-    try {
-      window.sessionStorage.setItem("vv_rba_demo_locked", "true");
-      window.localStorage.setItem("vv_current_tenant", "rba-demo");
-      window.localStorage.setItem("vv_rba_demo_active", "true");
-    } catch {
-      // ignore
-    }
-  }
-  if (import.meta.env.VITE_E2E_BYPASS_AUTH === "true" || isE2EBypassEnabled()) {
-    return null;
-  }
-  if (!auth) return null;
-  if (auth.currentUser) {
-    return auth.currentUser;
-  }
-  if (pendingAnonymousAuthPromise) {
-    return pendingAnonymousAuthPromise;
-  }
-  pendingAnonymousAuthPromise = (async () => {
-    try {
-      const result = await Promise.race([
-        signInAnonymously(auth).then((cred) => cred.user),
-        new Promise<User | null>((resolve) => setTimeout(() => resolve(auth.currentUser), 2000)),
-      ]);
-      return result;
-    } catch (err) {
-      console.warn("RBA Demo silent anonymous auth notice:", err);
-      return auth.currentUser;
-    } finally {
-      pendingAnonymousAuthPromise = null;
-    }
-  })();
-  return pendingAnonymousAuthPromise;
-}
+async function resolveVerifiedSession(firebaseUser: User): Promise<ResolvedSession> {
+  let tokenResult = await firebaseUser.getIdTokenResult(true);
+  let claims = extractClaimsFromToken(tokenResult.claims as Record<string, unknown>);
 
-function resolveRbaDemoSessionUser(): UserAccount | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw =
-      window.localStorage.getItem("vv_auth_session_user") ||
-      window.sessionStorage.getItem("vv_auth_session_user");
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<UserAccount> & { tenantId?: string };
-      if (parsed && (parsed.email || parsed.id)) {
-        const role = normalizeUiRole(parsed.role || "Super Admin");
-        return {
-          ...DEFAULT_E2E_BYPASS_USER,
-          ...parsed,
-          role,
-          branch: parsed.branch || "All",
-          branchScope: parsed.branchScope || "All branches",
-          active: true,
-          method: "Password",
+  // Fallback strictly to read-only /userMemberships/{uid} if academyId is not yet on the token
+  if (!claims.academyId && db) {
+    try {
+      const membershipSnap = await getDoc(doc(db, "userMemberships", firebaseUser.uid));
+      if (membershipSnap.exists()) {
+        const mData = membershipSnap.data() as {
+          academyId?: unknown;
+          role?: unknown;
+          planTier?: unknown;
+          platformAdmin?: unknown;
         };
+        const mAcademyId =
+          typeof mData.academyId === "string" ? normalizeTenantSlug(mData.academyId) : "";
+        const mRole =
+          typeof mData.role === "string" && mData.role.trim() ? mData.role.trim() : null;
+        const mPlanTier =
+          typeof mData.planTier === "string" && mData.planTier.trim()
+            ? mData.planTier.trim()
+            : null;
+        const mPlatformAdmin = mData.platformAdmin === true;
+
+        if (mAcademyId || (mPlatformAdmin && !claims.platformAdmin)) {
+          // Trigger token refresh so newly minted Custom Claims propagate immediately
+          tokenResult = await firebaseUser.getIdTokenResult(true);
+          const refreshed = extractClaimsFromToken(tokenResult.claims as Record<string, unknown>);
+          claims = {
+            // Platform admin privilege is strictly derived from verified Custom Claims
+            platformAdmin: refreshed.platformAdmin,
+            academyId: refreshed.academyId || mAcademyId || null,
+            role: refreshed.role || mRole,
+            planTier: refreshed.planTier || mPlanTier,
+          };
+        }
       }
+    } catch (err) {
+      console.warn("Could not read /userMemberships document:", err);
     }
-  } catch {
-    // ignore
   }
-  return null;
+
+  // If user has neither platformAdmin claim nor an assigned academyId, route to No Workspace Assigned screen
+  if (!claims.platformAdmin && !claims.academyId) {
+    clearTenantSlug();
+    return {
+      claims,
+      activeTenantId: "",
+      profile: null,
+      hasNoWorkspace: true,
+    };
+  }
+
+  // Determine active tenant: claims.academyId takes precedence; platform admins without a single academyId
+  // may inspect a selected tenant (if any) or operate at platform scope (/admin).
+  const activeTenantId = claims.academyId || (claims.platformAdmin ? getTenantSlug() : "");
+  if (claims.academyId) {
+    setTenantSlug(claims.academyId);
+  }
+
+  const realEmail = (firebaseUser.email || "").trim().toLowerCase();
+  const isPasswordAuth = firebaseUser.providerData.some((p) => p.providerId === "password");
+  const authMethod: "Google" | "Password" = isPasswordAuth ? "Password" : "Google";
+  const fallbackName =
+    firebaseUser.displayName || (realEmail ? realEmail.split("@")[0] : "Academy User");
+
+  // Load authoritative tenant member document strictly from /tenants/{activeTenantId}/users/{uid}
+  let tenantUserDoc: (UserAccount & { permissions?: unknown }) | null = null;
+  if (db && activeTenantId) {
+    try {
+      const snap = await getDoc(doc(db, "tenants", activeTenantId, "users", firebaseUser.uid));
+      if (snap.exists()) {
+        const raw = snap.data() as UserAccount & { permissions?: unknown };
+        tenantUserDoc = stripPassword(raw) as UserAccount & { permissions?: unknown };
+      }
+    } catch (err) {
+      console.warn("Could not read tenant member profile:", err);
+    }
+  }
+
+  const resolvedRole = claims.platformAdmin
+    ? "Super Admin"
+    : normalizeUiRole(tenantUserDoc?.role || claims.role || "Staff");
+
+  const defaultScope: "All branches" | "Assigned branch only" =
+    claims.platformAdmin || resolvedRole === "Super Admin" || resolvedRole === "Academy Manager"
+      ? "All branches"
+      : "Assigned branch only";
+
+  const profile: UserAccount & { permissions?: unknown } = {
+    ...(tenantUserDoc || {}),
+    id: firebaseUser.uid,
+    authUid: firebaseUser.uid,
+    name: tenantUserDoc?.name || fallbackName,
+    email: firebaseUser.email || realEmail,
+    username: tenantUserDoc?.username || (realEmail ? realEmail.split("@")[0] : firebaseUser.uid),
+    role: resolvedRole,
+    branch: tenantUserDoc?.branch || (defaultScope === "All branches" ? "All" : ""),
+    branchScope: tenantUserDoc?.branchScope || defaultScope,
+    active: tenantUserDoc ? tenantUserDoc.active !== false : true,
+    method: authMethod,
+    ...(tenantUserDoc?.permissions ? { permissions: tenantUserDoc.permissions } : {}),
+  };
+
+  return {
+    claims,
+    activeTenantId,
+    profile: stripPassword(profile),
+    hasNoWorkspace: false,
+  };
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [isDemoLocked, setIsDemoLocked] = useState<boolean>(false);
-  const [passwordUser, setPasswordUser] = useState<UserAccount | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const demoActive = isDemoMode();
+  const [demoRole, setDemoRole] = useState<DemoRoleKey>("Academy Manager");
+  const initialDemoPreset = DEMO_ROLE_PRESETS["Academy Manager"];
 
-  // Listen for instant role/branch switches from the RBA Demo Launcher & Control Bar
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (window.location.pathname.startsWith("/demo-rba") || isRbaDemoLocked()) {
-      setRbaDemoLocked(true);
-      setIsDemoLocked(true);
-      void ensureRbaDemoAnonymousAuth();
-    }
-    const handleRbaAuthChange = () => {
-      setIsDemoLocked(isRbaDemoLocked());
-      if (isRbaDemoSandboxActive()) {
-        const demoUser = resolveRbaDemoSessionUser();
-        if (demoUser) {
-          setPasswordUser(demoUser);
-          setLoading(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [passwordUser, setPasswordUser] = useState<UserAccount | null>(() =>
+    demoActive ? { ...initialDemoPreset.account } : null,
+  );
+  const [claims, setClaims] = useState<AuthClaims>(() =>
+    demoActive
+      ? {
+          platformAdmin: false,
+          academyId: DEMO_ACADEMY_ID,
+          role: initialDemoPreset.role,
+          planTier: "pro",
         }
-        void ensureRbaDemoAnonymousAuth();
-      } else if (isE2EBypassEnabled()) {
-        setPasswordUser(resolveStoredOrDefaultE2EUser());
+      : EMPTY_CLAIMS,
+  );
+  const [tenantId, setTenantIdState] = useState<string>(() => (demoActive ? DEMO_ACADEMY_ID : ""));
+  const [hasNoWorkspace, setHasNoWorkspace] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(() => !demoActive);
+
+  const switchDemoRole = useCallback(
+    (nextRole: DemoRoleKey) => {
+      if (!demoActive) return;
+      const preset = DEMO_ROLE_PRESETS[nextRole] ?? DEMO_ROLE_PRESETS["Academy Manager"];
+      setDemoRole(preset.role);
+      setPasswordUser({ ...preset.account });
+      setClaims({
+        platformAdmin: false,
+        academyId: DEMO_ACADEMY_ID,
+        role: preset.role,
+        planTier: "pro",
+      });
+      setTenantIdState(DEMO_ACADEMY_ID);
+      setHasNoWorkspace(false);
+      setLoading(false);
+    },
+    [demoActive],
+  );
+
+  const setActiveTenant = useCallback(
+    (slug: string) => {
+      if (demoActive) {
+        setTenantIdState(DEMO_ACADEMY_ID);
+        return;
+      }
+      const normalized = normalizeTenantSlug(slug);
+      // Only platform admins can switch tenants freely; tenant members stay bound to their claim academyId
+      if (!claims.platformAdmin && claims.academyId && normalized !== claims.academyId) {
+        return;
+      }
+      if (normalized) {
+        setTenantSlug(normalized);
+        setTenantIdState(normalized);
+      } else {
+        clearTenantSlug();
+        setTenantIdState("");
+      }
+    },
+    [demoActive, claims.platformAdmin, claims.academyId],
+  );
+
+  const refreshClaims = useCallback(async (): Promise<AuthClaims> => {
+    if (demoActive) {
+      return {
+        platformAdmin: false,
+        academyId: DEMO_ACADEMY_ID,
+        role: demoRole,
+        planTier: "pro",
+      };
+    }
+    const currentUser = auth?.currentUser;
+    if (!currentUser || currentUser.isAnonymous) {
+      setClaims(EMPTY_CLAIMS);
+      setHasNoWorkspace(false);
+      return EMPTY_CLAIMS;
+    }
+    const resolved = await resolveVerifiedSession(currentUser);
+    setClaims(resolved.claims);
+    setTenantIdState(resolved.activeTenantId);
+    setPasswordUser(resolved.profile);
+    setHasNoWorkspace(resolved.hasNoWorkspace);
+    return resolved.claims;
+  }, [demoActive, demoRole]);
+
+  // Purge legacy client-mutable session keys and handle explicit lock/signout query flags
+  useEffect(() => {
+    if (demoActive || typeof window === "undefined") return;
+    purgeLegacyClientSessionKeys();
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("lock") === "1" || params.get("signout") === "1") {
+        clearTenantSlug();
+        setPasswordUser(null);
+        setUser(null);
+        setClaims(EMPTY_CLAIMS);
+        setTenantIdState("");
+        setHasNoWorkspace(false);
+        setLoading(false);
+        signOut(auth).catch(() => {});
+        params.delete("lock");
+        params.delete("signout");
+        const nextQuery = params.toString() ? `?${params.toString()}` : "";
+        window.history.replaceState(null, "", window.location.pathname + nextQuery);
+        return;
+      }
+
+      if (isE2EBypassEnabled()) {
+        const e2eUser = resolveE2ETestUser();
+        const e2eTenant = getTenantSlug() || "e2e-academy";
+        setTenantSlug(e2eTenant);
+        setPasswordUser(e2eUser);
+        setClaims({
+          platformAdmin: e2eUser.role === "Super Admin",
+          academyId: e2eTenant,
+          role: e2eUser.role,
+          planTier: "pro",
+        });
+        setTenantIdState(e2eTenant);
+        setHasNoWorkspace(false);
         setLoading(false);
       }
-    };
-    window.addEventListener("vv:rba-demo-auth-change", handleRbaAuthChange);
-    window.addEventListener("vv:rba-demo-tenant-change", handleRbaAuthChange);
-    return () => {
-      window.removeEventListener("vv:rba-demo-auth-change", handleRbaAuthChange);
-      window.removeEventListener("vv:rba-demo-tenant-change", handleRbaAuthChange);
-    };
-  }, []);
-
-  // Security Hardening: Restore persisted session on client mount after hydration,
-  // clean up legacy keys, and handle explicit lock requests (?lock=1 or ?signout=1)
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.removeItem("vescio_active_password_user");
-        window.localStorage.removeItem("vv-password-user");
-
-        const params = new URLSearchParams(window.location.search);
-        if (params.get("lock") === "1" || params.get("signout") === "1") {
-          window.sessionStorage.removeItem("vv_auth_session_user");
-          window.localStorage.removeItem("vv_auth_session_user");
-          setPasswordUser(null);
-          setUser(null);
-          setLoading(false);
-          signOut(auth).catch(() => {});
-          params.delete("lock");
-          params.delete("signout");
-          const nextQuery = params.toString() ? `?${params.toString()}` : "";
-          window.history.replaceState(null, "", window.location.pathname + nextQuery);
-          return;
-        }
-
-        if (isRbaDemoSandboxActive()) {
-          const demoUser = resolveRbaDemoSessionUser() || resolveStoredOrDefaultE2EUser();
-          setPasswordUser(demoUser);
-          setLoading(false);
-          return;
-        }
-
-        if (isE2EBypassEnabled()) {
-          const e2eUser = resolveStoredOrDefaultE2EUser();
-          setPasswordUser(e2eUser);
-          setLoading(false);
-          return;
-        }
-
-        // Restore verified session from localStorage or sessionStorage
-        const sessionRaw =
-          window.localStorage.getItem("vv_auth_session_user") ||
-          window.sessionStorage.getItem("vv_auth_session_user");
-        if (sessionRaw) {
-          try {
-            const parsed = JSON.parse(sessionRaw);
-            if (parsed) {
-              const inDemoMode =
-                isRbaDemoSandboxActive() ||
-                isRbaDemoLocked() ||
-                isRbaDemoHost() ||
-                getTenantSlug() === "rba-demo";
-              const e2eActive =
-                import.meta.env.VITE_E2E_BYPASS_AUTH === "true" || isE2EBypassEnabled();
-              if (!inDemoMode && !e2eActive && !isAllowedMainAdminEmail(parsed.email)) {
-                window.localStorage.removeItem("vv_auth_session_user");
-                window.sessionStorage.removeItem("vv_auth_session_user");
-                setPasswordUser(null);
-                setUser(null);
-                signOut(auth).catch(() => {});
-                return;
-              }
-              if ("password" in parsed) {
-                delete parsed.password;
-                window.localStorage.setItem("vv_auth_session_user", JSON.stringify(parsed));
-              }
-              if (
-                parsed.email?.toLowerCase() === "geogo3@gmail.com" &&
-                parsed.name === "Georges Matta"
-              ) {
-                parsed.name = "Georges Khoury";
-              }
-              setPasswordUser(parsed);
-            }
-          } catch {
-            // ignore
-          }
-        }
-      } catch {
-        // ignore
-      }
+    } catch {
+      // ignore
     }
   }, []);
 
-  // Listen to verified Firebase Auth sessions
+  // Listen to verified Firebase Auth sessions (completely skipped in ephemeral demo mode)
   useEffect(() => {
-    let lastSyncedUid: string | null = null;
+    if (demoActive) {
+      setLoading(false);
+      return;
+    }
+    let active = true;
     if (typeof window !== "undefined") {
       getRedirectResult(auth).catch((err) => {
         console.warn("Google OAuth redirect check:", err);
       });
     }
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      const tenantId = getTenantSlug();
 
-      if (isRbaDemoSandboxActive() || isRbaDemoLocked() || tenantId === "rba-demo") {
-        const demoUser = resolveRbaDemoSessionUser();
-        if (!currentUser) {
-          void ensureRbaDemoAnonymousAuth();
-        } else {
-          setUser(currentUser);
-        }
-        if (demoUser) {
-          setPasswordUser(demoUser);
-        }
-        setLoading(false);
-        return;
-      }
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      if (!active) return;
 
       if (!currentUser) {
         if (isE2EBypassEnabled()) {
-          const e2eUser = resolveStoredOrDefaultE2EUser();
+          const e2eUser = resolveE2ETestUser();
+          const e2eTenant = getTenantSlug() || "e2e-academy";
+          setTenantSlug(e2eTenant);
           setPasswordUser(e2eUser);
+          setClaims({
+            platformAdmin: e2eUser.role === "Super Admin",
+            academyId: e2eTenant,
+            role: e2eUser.role,
+            planTier: "pro",
+          });
+          setTenantIdState(e2eTenant);
+          setHasNoWorkspace(false);
           setLoading(false);
           return;
         }
-        if (typeof window !== "undefined") {
-          window.localStorage.removeItem("vv_auth_session_user");
-          window.sessionStorage.setItem("vv_auth_session_user", "");
-          window.sessionStorage.removeItem("vv_auth_session_user");
-        }
-        setPasswordUser(null);
+        purgeLegacyClientSessionKeys();
+        clearTenantSlug();
         setUser(null);
+        setPasswordUser(null);
+        setClaims(EMPTY_CLAIMS);
+        setTenantIdState("");
+        setHasNoWorkspace(false);
         setLoading(false);
         return;
       }
 
-      if (currentUser.isAnonymous && tenantId !== "rba-demo" && !isRbaDemoLocked()) {
-        // Anonymous Firebase Auth sessions are strictly rejected for all non-demo tenants to prevent authorization bypasses.
-        if (typeof window !== "undefined") {
-          window.localStorage.removeItem("vv_auth_session_user");
-          window.sessionStorage.removeItem("vv_auth_session_user");
-        }
+      // Strictly reject anonymous sessions across all production workspaces
+      if (currentUser.isAnonymous) {
+        purgeLegacyClientSessionKeys();
+        clearTenantSlug();
         await signOut(auth).catch(() => {});
-        setPasswordUser(null);
+        if (!active) return;
         setUser(null);
+        setPasswordUser(null);
+        setClaims(EMPTY_CLAIMS);
+        setTenantIdState("");
+        setHasNoWorkspace(false);
         setLoading(false);
         return;
       }
 
-      const realEmail = (currentUser.email || "").toLowerCase();
-      const inDemoMode =
-        isRbaDemoSandboxActive() || isRbaDemoLocked() || isRbaDemoHost() || tenantId === "rba-demo";
-      const e2eActive = import.meta.env.VITE_E2E_BYPASS_AUTH === "true" || isE2EBypassEnabled();
-
-      if (!inDemoMode && !e2eActive && !MAIN_ADMIN_ALLOWLIST.includes(realEmail)) {
-        if (typeof window !== "undefined") {
-          window.localStorage.removeItem("vv_auth_session_user");
-          window.sessionStorage.removeItem("vv_auth_session_user");
-        }
-        await signOut(auth).catch(() => {});
-        setPasswordUser(null);
-        setUser(null);
-        setLoading(false);
-        toast.error("Access restricted. Only authorized administrators can sign in.");
-        return;
-      }
-
-      const realName =
-        currentUser.displayName || (realEmail ? realEmail.split("@")[0] : "Academy Staff");
-
-      // Verify user against seed users, local storage, and Firestore tenant users
-      const allUsers: UserAccount[] = [...seedUsers];
-      if (typeof window !== "undefined") {
-        try {
-          const stored = window.localStorage.getItem("vv_custom_registered_users");
-          if (stored) {
-            const list = JSON.parse(stored);
-            for (const u of list) {
-              if (
-                !allUsers.some(
-                  (x) =>
-                    x.id === u.id || (x.email && x.email.toLowerCase() === u.email?.toLowerCase()),
-                )
-              ) {
-                allUsers.push(u);
-              }
-            }
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      let matched = allUsers.find((u) => u.email && u.email.toLowerCase() === realEmail);
-
-      let matchedDocId: string | null = matched?.id || null;
-
-      // Query Firestore tenants/{tenantId}/users to ensure live role & permissions take precedence over local seed cache
-      if (db) {
-        try {
-          const userDocSnap = await getDoc(doc(db, "tenants", tenantId, "users", currentUser.uid));
-          if (userDocSnap.exists()) {
-            matched = userDocSnap.data() as UserAccount;
-            matchedDocId = userDocSnap.id;
-          } else if (realEmail) {
-            const emailQuerySnap = await getDocs(
-              query(collection(db, "tenants", tenantId, "users"), where("email", "==", realEmail)),
-            );
-            if (!emailQuerySnap.empty) {
-              matched = emailQuerySnap.docs[0].data() as UserAccount;
-              matchedDocId = emailQuerySnap.docs[0].id;
-            } else {
-              // Also check /tenants/{tenantId}/coaches for matching coach email
-              const coachesSnap = await getDocs(collection(db, "tenants", tenantId, "coaches"));
-              const matchedCoachDoc = coachesSnap.docs.find((d) => {
-                const c = d.data() as Partial<Coach>;
-                return c.email && c.email.trim().toLowerCase() === realEmail;
-              });
-              if (matchedCoachDoc) {
-                const c = matchedCoachDoc.data() as Partial<Coach>;
-                matched = {
-                  id: matchedCoachDoc.id,
-                  name: c.name || realName,
-                  email: realEmail,
-                  username: c.username || realEmail.split("@")[0] || matchedCoachDoc.id,
-                  role: "Coach",
-                  branch: c.branch || "HQ",
-                  branchScope: "Assigned branch only",
-                  active: true,
-                  method: "Google",
-                };
-              }
-            }
-          }
-        } catch (queryErr) {
-          console.warn("Could not query firestore user document:", queryErr);
-        }
-      }
-
-      const isSuperAdminEmail = isProtectedSuperAdminEmail(realEmail);
-
-      if (!matched && !isSuperAdminEmail) {
+      try {
+        const resolved = await resolveVerifiedSession(currentUser);
+        if (!active) return;
         setUser(currentUser);
+        setClaims(resolved.claims);
+        setTenantIdState(resolved.activeTenantId);
+        setPasswordUser(resolved.profile);
+        setHasNoWorkspace(resolved.hasNoWorkspace);
         setLoading(false);
-        return;
+      } catch (err) {
+        console.error("Failed to resolve verified session:", err);
+        if (!active) return;
+        setUser(currentUser);
+        setClaims(EMPTY_CLAIMS);
+        setTenantIdState("");
+        setPasswordUser(null);
+        setHasNoWorkspace(true);
+        setLoading(false);
       }
-
-      const isPasswordAuth = currentUser.providerData.some((p) => p.providerId === "password");
-      const authMethod: "Google" | "Password" = isPasswordAuth ? "Password" : "Google";
-
-      const verifiedName =
-        currentUser.displayName ||
-        (matched?.name && matched.name !== "Georges Matta"
-          ? matched.name
-          : realEmail === "geogo3@gmail.com"
-            ? "Georges Khoury"
-            : realEmail === "piakerbej@gmail.com" || realEmail === "piakerbaje@gmail.com"
-              ? "Pia Kerbej"
-              : realEmail === "jess.chakh22@gmail.com"
-                ? "Jess Chakh"
-                : matched?.name || realName);
-
-      const resolvedRole =
-        isSuperAdminEmail || isSuperAdminRoleOrEmail(matched?.role, realEmail)
-          ? "Super Admin"
-          : normalizeUiRole(matched?.role || "Staff");
-      const matchedPerms = (matched as Record<string, unknown> | undefined)?.permissions;
-
-      const verifiedAuthUser: UserAccount & { permissions?: unknown } = {
-        ...(matched || {}),
-        id: currentUser.uid,
-        authUid: currentUser.uid,
-        name: verifiedName,
-        email: currentUser.email || realEmail,
-        username: matched?.username || (realEmail ? realEmail.split("@")[0] : currentUser.uid),
-        role: resolvedRole,
-        branch: matched?.branch || (isSuperAdminEmail ? "All" : ""),
-        branchScope:
-          matched?.branchScope ||
-          (isSuperAdminEmail || resolvedRole === "Super Admin" || resolvedRole === "Academy Manager"
-            ? "All branches"
-            : "Assigned branch only"),
-        active: matched ? matched.active !== false : true,
-        method: authMethod,
-        ...(matchedPerms ? { permissions: matchedPerms } : {}),
-      };
-
-      const cleanAuthUser = stripPassword(verifiedAuthUser);
-
-      if (typeof window !== "undefined") {
-        try {
-          window.localStorage.setItem("vv_auth_session_user", JSON.stringify(cleanAuthUser));
-          window.sessionStorage.setItem("vv_auth_session_user", JSON.stringify(cleanAuthUser));
-        } catch {
-          // ignore
-        }
-      }
-
-      if (db && lastSyncedUid !== currentUser.uid) {
-        lastSyncedUid = currentUser.uid;
-        try {
-          await bootstrapFirestoreUserDocument(
-            tenantId,
-            currentUser.uid,
-            cleanAuthUser,
-            matchedPerms,
-          );
-          const oldId = matchedDocId || matched?.id;
-          if (oldId && oldId !== currentUser.uid && oldId.startsWith("u-")) {
-            await deleteDoc(doc(db, "tenants", tenantId, "users", oldId)).catch(() => {});
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      setPasswordUser((prev) => {
-        if (
-          prev &&
-          prev.id === cleanAuthUser.id &&
-          prev.email === cleanAuthUser.email &&
-          prev.role === cleanAuthUser.role &&
-          prev.name === cleanAuthUser.name &&
-          prev.branch === cleanAuthUser.branch &&
-          prev.active === cleanAuthUser.active
-        ) {
-          return prev;
-        }
-        return cleanAuthUser;
-      });
-      setUser(currentUser);
-      setLoading(false);
     });
-    return () => unsubscribe();
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   const signInWithGoogle = async (): Promise<{
     success: boolean;
     user?: User;
     resolvedUser?: UserAccount;
+    hasNoWorkspace?: boolean;
     message?: string;
     errorCode?: string;
   }> => {
+    if (demoActive) {
+      const preset = DEMO_ROLE_PRESETS[demoRole] ?? DEMO_ROLE_PRESETS["Academy Manager"];
+      setPasswordUser({ ...preset.account });
+      setTenantIdState(DEMO_ACADEMY_ID);
+      setClaims({
+        platformAdmin: false,
+        academyId: DEMO_ACADEMY_ID,
+        role: preset.role,
+        planTier: "pro",
+      });
+      setHasNoWorkspace(false);
+      setLoading(false);
+      return {
+        success: true,
+        resolvedUser: { ...preset.account },
+        hasNoWorkspace: false,
+        message: "Entered Apex Athletics Academy interactive demo.",
+      };
+    }
+
     const provider = new GoogleAuthProvider();
     provider.addScope("profile");
     provider.addScope("email");
@@ -800,214 +694,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const cred = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
       const authUser = cred.user;
-
-      const realEmail = (authUser.email || "").toLowerCase();
-      const inDemoMode =
-        isRbaDemoSandboxActive() ||
-        isRbaDemoLocked() ||
-        isRbaDemoHost() ||
-        getTenantSlug() === "rba-demo";
-      const e2eActive = import.meta.env.VITE_E2E_BYPASS_AUTH === "true" || isE2EBypassEnabled();
-
-      if (!inDemoMode && !e2eActive && !MAIN_ADMIN_ALLOWLIST.includes(realEmail)) {
-        await signOut(auth).catch(() => {});
-        setUser(null);
-        setPasswordUser(null);
-        setLoading(false);
-        return {
-          success: false,
-          message: "Access restricted. Only authorized administrators can sign in.",
-        };
-      }
-
-      const realName =
-        authUser.displayName || (realEmail ? realEmail.split("@")[0] : "Academy Staff");
-
-      // Check whether this account exists among admin-provisioned users
-      const allUsers: UserAccount[] = [...seedUsers];
-      if (typeof window !== "undefined") {
-        try {
-          const stored = window.localStorage.getItem("vv_custom_registered_users");
-          if (stored) {
-            const list = JSON.parse(stored);
-            for (const u of list) {
-              if (
-                !allUsers.some(
-                  (x) =>
-                    x.id === u.id || (x.email && x.email.toLowerCase() === u.email?.toLowerCase()),
-                )
-              ) {
-                allUsers.push(u);
-              }
-            }
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      let matched = allUsers.find((u) => u.email && u.email.toLowerCase() === realEmail);
-
-      let matchedDocId: string | null = matched?.id || null;
-      const tenantId = getTenantSlug();
-
-      if (db && realEmail) {
-        try {
-          const userDocSnap = await getDoc(doc(db, "tenants", tenantId, "users", authUser.uid));
-          if (userDocSnap.exists()) {
-            matched = userDocSnap.data() as UserAccount;
-            matchedDocId = userDocSnap.id;
-          } else {
-            const emailQuerySnap = await getDocs(
-              query(collection(db, "tenants", tenantId, "users"), where("email", "==", realEmail)),
-            );
-            if (!emailQuerySnap.empty) {
-              matched = emailQuerySnap.docs[0].data() as UserAccount;
-              matchedDocId = emailQuerySnap.docs[0].id;
-            } else {
-              // Also check /tenants/{tenantId}/coaches for matching coach email
-              const coachesSnap = await getDocs(collection(db, "tenants", tenantId, "coaches"));
-              const matchedCoachDoc = coachesSnap.docs.find((d) => {
-                const c = d.data() as Partial<Coach>;
-                return c.email && c.email.trim().toLowerCase() === realEmail;
-              });
-              if (matchedCoachDoc) {
-                const c = matchedCoachDoc.data() as Partial<Coach>;
-                matched = {
-                  id: matchedCoachDoc.id,
-                  name: c.name || realName,
-                  email: realEmail,
-                  username: c.username || realEmail.split("@")[0] || matchedCoachDoc.id,
-                  role: "Coach",
-                  branch: c.branch || "HQ",
-                  branchScope: "Assigned branch only",
-                  active: true,
-                  method: "Google",
-                };
-              }
-            }
-          }
-        } catch (err) {
-          console.warn("Could not query firestore for Google user:", err);
-        }
-      }
-
-      const isSuperAdminEmail = isProtectedSuperAdminEmail(realEmail);
-
-      if (!matched && !isSuperAdminEmail) {
-        await signOut(auth).catch(() => {});
-        setUser(null);
-        setPasswordUser(null);
-        setLoading(false);
-        return {
-          success: false,
-          message: `Access denied. No account found for ${realEmail}. Only users created by academy administrators can access the system.`,
-        };
-      }
+      const resolved = await resolveVerifiedSession(authUser);
 
       setUser(authUser);
-
-      const verifiedName =
-        authUser.displayName ||
-        (matched?.name && matched.name !== "Georges Matta"
-          ? matched.name
-          : realEmail === "geogo3@gmail.com"
-            ? "Georges Khoury"
-            : realEmail === "piakerbej@gmail.com" || realEmail === "piakerbaje@gmail.com"
-              ? "Pia Kerbej"
-              : realEmail === "jess.chakh22@gmail.com"
-                ? "Jess Chakh"
-                : realName);
-
-      const resolvedRole =
-        isSuperAdminEmail || isSuperAdminRoleOrEmail(matched?.role, realEmail)
-          ? "Super Admin"
-          : normalizeUiRole(matched?.role || "Staff");
-      const matchedPerms = (matched as Record<string, unknown> | undefined)?.permissions;
-
-      const verifiedGoogleUser: UserAccount & { permissions?: unknown } = {
-        ...(matched || {}),
-        id: authUser.uid,
-        authUid: authUser.uid,
-        name: verifiedName,
-        email: authUser.email || realEmail,
-        username: matched?.username || (realEmail ? realEmail.split("@")[0] : authUser.uid),
-        role: resolvedRole,
-        branch: matched?.branch || (isSuperAdminEmail ? "All" : ""),
-        branchScope:
-          matched?.branchScope ||
-          (isSuperAdminEmail || resolvedRole === "Super Admin" || resolvedRole === "Academy Manager"
-            ? "All branches"
-            : "Assigned branch only"),
-        active: matched ? matched.active !== false : true,
-        method: "Google",
-        ...(matchedPerms ? { permissions: matchedPerms } : {}),
-      };
-
-      const cleanGoogleUser = stripPassword(verifiedGoogleUser);
-
-      if (typeof window !== "undefined") {
-        try {
-          window.localStorage.setItem("vv_auth_session_user", JSON.stringify(cleanGoogleUser));
-          window.sessionStorage.setItem("vv_auth_session_user", JSON.stringify(cleanGoogleUser));
-        } catch {
-          // ignore
-        }
-      }
-
-      if (db) {
-        try {
-          await bootstrapFirestoreUserDocument(
-            tenantId,
-            authUser.uid,
-            cleanGoogleUser,
-            matchedPerms,
-          );
-          const oldId = matchedDocId || matched?.id;
-          if (oldId && oldId !== authUser.uid && oldId.startsWith("u-")) {
-            await deleteDoc(doc(db, "tenants", tenantId, "users", oldId)).catch(() => {});
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      setUser(authUser);
-      setPasswordUser(cleanGoogleUser);
+      setClaims(resolved.claims);
+      setTenantIdState(resolved.activeTenantId);
+      setPasswordUser(resolved.profile);
+      setHasNoWorkspace(resolved.hasNoWorkspace);
       setLoading(false);
+
+      if (resolved.hasNoWorkspace) {
+        return {
+          success: true,
+          user: authUser,
+          hasNoWorkspace: true,
+          message: "Signed in. No academy workspace is currently assigned to this account.",
+        };
+      }
 
       return {
         success: true,
         user: authUser,
-        resolvedUser: cleanGoogleUser,
-        message: `Signed in successfully as ${verifiedGoogleUser.name} (${verifiedGoogleUser.role}).`,
+        resolvedUser: resolved.profile || undefined,
+        hasNoWorkspace: false,
+        message: `Signed in successfully as ${resolved.profile?.name || authUser.email || "User"}.`,
       };
     } catch (err: unknown) {
       const fbErr = err as { code?: string; message?: string };
       console.error("Google Sign-In error:", fbErr);
       if (
         fbErr?.code === "auth/popup-blocked" ||
-        fbErr?.code === "auth/operation-not-supported-in-this-environment" ||
-        fbErr?.code === "auth/popup-closed-by-user"
+        fbErr?.code === "auth/operation-not-supported-in-this-environment"
       ) {
-        const isMobileOrStandalone =
-          typeof window !== "undefined" &&
-          (/iphone|ipad|ipod|android|mobile/i.test(window.navigator.userAgent || "") ||
-            window.matchMedia?.("(display-mode: standalone)")?.matches);
-        if (
-          fbErr?.code === "auth/popup-blocked" ||
-          fbErr?.code === "auth/operation-not-supported-in-this-environment" ||
-          isMobileOrStandalone
-        ) {
-          try {
-            await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
-            return {
-              success: true,
-              message: "Redirecting to Google Sign-In...",
-            };
-          } catch (redirErr) {
-            console.error("Google Sign-In redirect fallback error:", redirErr);
-          }
+        try {
+          await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
+          return {
+            success: true,
+            message: "Redirecting to Google Sign-In...",
+          };
+        } catch (redirErr) {
+          console.error("Google Sign-In redirect fallback error:", redirErr);
         }
       }
       let msg = "Google Sign-In failed. Please try again.";
@@ -1017,7 +743,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         msg = "Google sign-in pop-up was blocked by browser. Please allow popups for this site.";
       } else if (fbErr?.code === "auth/unauthorized-domain") {
         msg =
-          "This preview domain is not yet in the Firebase Auth authorized domains list. Please use your Username & Password below to sign in.";
+          "This domain is not yet in the Firebase Auth authorized domains list. Please sign in with Email & Password.";
       } else if (fbErr?.message) {
         msg = fbErr.message;
       }
@@ -1035,7 +761,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const credential = GoogleAuthProvider.credential(idToken);
       const cred = await signInWithCredential(auth, credential);
+      const resolved = await resolveVerifiedSession(cred.user);
       setUser(cred.user);
+      setClaims(resolved.claims);
+      setTenantIdState(resolved.activeTenantId);
+      setPasswordUser(resolved.profile);
+      setHasNoWorkspace(resolved.hasNoWorkspace);
       return { success: true, user: cred.user };
     } catch (err: unknown) {
       const fbErr = err as { code?: string; message?: string };
@@ -1045,414 +776,123 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   /**
-   * Authenticates staff or manager using native Firebase Auth signInWithEmailAndPassword.
-   * This guarantees a native non-anonymous Firebase session on any device/phone/laptop.
+   * Authenticates any paying academy user or platform admin using native Firebase Auth Email/Password.
+   * Resolves tenant & role strictly from Custom Claims + /userMemberships/{uid} + /tenants/{academyId}/users/{uid}.
    */
   const signInWithPassword = async (
     usernameOrEmail: string,
     passwordAttempt: string,
-    users: UserAccount[],
-    coaches: Partial<Coach>[] = [],
-  ): Promise<{ success: boolean; message?: string; user?: UserAccount }> => {
-    const rawInput = (usernameOrEmail || "").trim();
+  ): Promise<{
+    success: boolean;
+    message?: string;
+    user?: UserAccount;
+    hasNoWorkspace?: boolean;
+  }> => {
+    if (demoActive) {
+      const preset = DEMO_ROLE_PRESETS[demoRole] ?? DEMO_ROLE_PRESETS["Academy Manager"];
+      setPasswordUser({ ...preset.account });
+      setTenantIdState(DEMO_ACADEMY_ID);
+      setClaims({
+        platformAdmin: false,
+        academyId: DEMO_ACADEMY_ID,
+        role: preset.role,
+        planTier: "pro",
+      });
+      setHasNoWorkspace(false);
+      setLoading(false);
+      return {
+        success: true,
+        user: { ...preset.account },
+        hasNoWorkspace: false,
+        message: "Entered Apex Athletics Academy interactive demo.",
+      };
+    }
+
+    const rawInput = (usernameOrEmail || "").trim().toLowerCase();
     const rawPassword = (passwordAttempt || "").trim();
 
     if (!rawInput) {
-      return { success: false, message: "Please enter your username or email address." };
+      return { success: false, message: "Please enter your email address." };
+    }
+    if (!rawInput.includes("@")) {
+      return {
+        success: false,
+        message: "Please sign in using your full email address.",
+      };
     }
     if (!rawPassword) {
       return { success: false, message: "Please enter your account password." };
     }
 
-    const normalizedInput = rawInput.toLowerCase();
-    const normalizedPhoneInput = rawInput.replace(/[\s\-()+]/g, "");
-    const tenantId = getTenantSlug();
-
-    // 1. Resolve user profile from supplied users, coaches, seeds, or localStorage
-    const allUsers: UserAccount[] = [...users];
-    for (const su of seedUsers) {
-      if (
-        !allUsers.some((x) => x.id === su.id || x.email?.toLowerCase() === su.email?.toLowerCase())
-      ) {
-        allUsers.push(su);
-      }
-    }
-    for (const c of coaches) {
-      if (!c) continue;
-      const cEmail = (c.email || "").trim().toLowerCase();
-      const cUsername = (
-        c.username ||
-        (cEmail ? cEmail.split("@")[0] : "") ||
-        (c.name || "").toLowerCase().replace(/[^a-z0-9]/g, "")
-      )
-        .trim()
-        .toLowerCase();
-      const syntheticEmail = cEmail || (cUsername ? `${cUsername}@${tenantId}.academy` : "");
-      if (
-        syntheticEmail &&
-        !allUsers.some(
-          (x) =>
-            x.id === c.id ||
-            (x.email && x.email.toLowerCase() === syntheticEmail) ||
-            (cUsername && x.username && x.username.toLowerCase() === cUsername),
-        )
-      ) {
-        allUsers.push({
-          id: c.id || `coach-${cUsername}`,
-          name: c.name || "Coach",
-          email: syntheticEmail,
-          username: cUsername || syntheticEmail.split("@")[0],
-          password: c.password,
-          role: "Coach",
-          branch: c.branch || "HQ",
-          branchScope: "Assigned branch only",
-          active: true,
-          method: "Password",
-        });
-      }
-    }
-    if (typeof window !== "undefined") {
-      try {
-        const stored = window.localStorage.getItem("vv_custom_registered_users");
-        if (stored) {
-          const list = JSON.parse(stored);
-          for (const u of list) {
-            delete (u as Record<string, unknown>).password;
-            if (
-              !allUsers.some(
-                (x) => x.id === u.id || x.username === u.username || x.email === u.email,
-              )
-            ) {
-              allUsers.push(u);
-            }
-          }
-        }
-      } catch {
-        // ignore
-      }
-    }
-
-    const matchedCoachRecord = coaches.find((c) => {
-      if (!c) return false;
-      const cEmail = (c.email || "").trim().toLowerCase();
-      const cUsername = (c.username || "").trim().toLowerCase();
-      const cName = (c.name || "").trim().toLowerCase();
-      const cPhone = (c.phone || "").replace(/[\s\-()+]/g, "");
-      return (
-        (cEmail && cEmail === normalizedInput) ||
-        (cEmail && cEmail.split("@")[0] === normalizedInput) ||
-        (cUsername && cUsername === normalizedInput) ||
-        (cName && cName === normalizedInput) ||
-        (normalizedPhoneInput.length >= 6 && cPhone && cPhone === normalizedPhoneInput)
-      );
-    });
-
-    let matched = allUsers.find((u) => {
-      const uName = (u.username || "").toLowerCase();
-      const uEmail = (u.email || "").toLowerCase();
-      const uId = (u.id || "").toLowerCase();
-      return (
-        (uName && uName === normalizedInput) ||
-        (uEmail && uEmail === normalizedInput) ||
-        (uId && uId === normalizedInput) ||
-        (uEmail && uEmail.split("@")[0] === normalizedInput)
-      );
-    });
-
-    if (!matched && matchedCoachRecord) {
-      const cEmail = (matchedCoachRecord.email || "").trim().toLowerCase();
-      const cUsername = (
-        matchedCoachRecord.username ||
-        (cEmail ? cEmail.split("@")[0] : "") ||
-        (matchedCoachRecord.name || "coach").toLowerCase().replace(/[^a-z0-9]/g, "")
-      )
-        .trim()
-        .toLowerCase();
-      matched = {
-        id: matchedCoachRecord.id || `coach-${cUsername}`,
-        name: matchedCoachRecord.name || "Coach",
-        email: cEmail || `${cUsername}@${tenantId}.academy`,
-        username: cUsername,
-        password: matchedCoachRecord.password,
-        role: "Coach",
-        branch: matchedCoachRecord.branch || "HQ",
-        branchScope: "Assigned branch only",
-        active: true,
-        method: "Password",
-      };
-    }
-
-    let matchedDocId: string | null = matched?.id || null;
-
-    // Resolve bare username (without '@') via Firestore usernameMap on /tenants/{tenantId}/public/auth_lookup
-    const isBareUsername = !normalizedInput.includes("@");
-    let emailToAuth = "";
-    if (!isBareUsername) {
-      emailToAuth = normalizedInput;
-    } else {
-      let resolvedFromFirestore = "";
-      if (db) {
-        try {
-          const lookupSnap = await getDoc(doc(db, "tenants", tenantId, "public", "auth_lookup"));
-          if (lookupSnap.exists()) {
-            const uMap = (lookupSnap.data() as { usernameMap?: Record<string, string> })
-              ?.usernameMap;
-            if (uMap && typeof uMap[normalizedInput] === "string") {
-              resolvedFromFirestore = uMap[normalizedInput].trim().toLowerCase();
-            }
-          }
-        } catch {
-          // ignore if offline
-        }
-      }
-      if (resolvedFromFirestore) {
-        emailToAuth = resolvedFromFirestore;
-      } else if (matched?.email) {
-        emailToAuth = matched.email.toLowerCase();
-      } else {
-        return {
-          success: false,
-          message: `No registered account found for username '${rawInput}'. Please check your username or sign in with your full email address.`,
-        };
-      }
-    }
-
-    const inDemoMode =
-      isRbaDemoSandboxActive() || isRbaDemoLocked() || isRbaDemoHost() || tenantId === "rba-demo";
-    const e2eActive = import.meta.env.VITE_E2E_BYPASS_AUTH === "true" || isE2EBypassEnabled();
-
-    if (
-      !inDemoMode &&
-      !e2eActive &&
-      !MAIN_ADMIN_ALLOWLIST.includes(emailToAuth.trim().toLowerCase())
-    ) {
-      await signOut(auth).catch(() => {});
-      setUser(null);
-      setPasswordUser(null);
-      return {
-        success: false,
-        message: "Access restricted. Only authorized administrators can sign in.",
-      };
-    }
-
-    if (matched && matched.active === false) {
-      return {
-        success: false,
-        message: "This account has been deactivated. Please contact an Academy Manager.",
-      };
-    }
-
-    // 2. Authenticate natively with Firebase Auth using signInWithEmailAndPassword
-    let nativeUser: User | null = null;
+    let nativeUser: User;
     try {
-      const cred = await signInWithEmailAndPassword(auth, emailToAuth, rawPassword);
+      const cred = await signInWithEmailAndPassword(auth, rawInput, rawPassword);
       nativeUser = cred.user;
     } catch (err: unknown) {
       const fbErr = err as { code?: string; message?: string };
-      console.warn("Native signInWithEmailAndPassword error code:", fbErr?.code);
-
-      // If this is a known seed user or coach profile whose account has not yet been provisioned in Firebase Auth,
-      // auto-provision their Firebase Auth credential if the password matches seedUsers or matched profile.
-      const seedMatch = seedUsers.find(
-        (su) =>
-          su.email?.toLowerCase() === emailToAuth.toLowerCase() ||
-          su.username?.toLowerCase() === normalizedInput,
-      );
-      const localPasswordMatch =
-        (seedMatch && seedMatch.password === rawPassword) ||
-        (matched?.password && matched.password === rawPassword) ||
-        (matchedCoachRecord?.password && matchedCoachRecord.password === rawPassword);
-
       if (
-        localPasswordMatch &&
-        (fbErr?.code === "auth/user-not-found" || fbErr?.code === "auth/invalid-credential")
+        fbErr?.code === "auth/invalid-credential" ||
+        fbErr?.code === "auth/wrong-password" ||
+        fbErr?.code === "auth/user-not-found" ||
+        fbErr?.code === "auth/invalid-email"
       ) {
-        try {
-          const createdCred = await createUserWithEmailAndPassword(auth, emailToAuth, rawPassword);
-          nativeUser = createdCred.user;
-        } catch {
-          // fall through to standard error handling if email already exists with a different password
-        }
+        return { success: false, message: "Invalid email or password." };
       }
-
-      if (!nativeUser) {
-        if (
-          fbErr?.code === "auth/invalid-credential" ||
-          fbErr?.code === "auth/wrong-password" ||
-          fbErr?.code === "auth/user-not-found"
-        ) {
-          return {
-            success: false,
-            message: "Invalid email or password",
-          };
-        }
-        if (fbErr?.code === "auth/too-many-requests") {
-          return {
-            success: false,
-            message:
-              "Too many failed login attempts. Access is temporarily locked. Please try again later.",
-          };
-        }
+      if (fbErr?.code === "auth/too-many-requests") {
         return {
           success: false,
-          message: fbErr?.message || "Invalid email or password",
+          message:
+            "Too many failed login attempts. Access is temporarily locked. Please try again later.",
         };
       }
-    }
-
-    if (!nativeUser) {
       return {
         success: false,
-        message: "Invalid email or password",
+        message: fbErr?.message || "Sign-in failed. Please try again.",
       };
     }
 
-    // Now that the user is authenticated, query Firestore for the authoritative user or coach profile
-    if (db) {
-      try {
-        const uidSnap = await getDoc(doc(db, "tenants", tenantId, "users", nativeUser.uid));
-        if (uidSnap.exists()) {
-          const data = uidSnap.data() as UserAccount;
-          delete (data as Record<string, unknown>).password;
-          delete (data as Record<string, unknown>).passwordHash;
-          matched = data;
-          matchedDocId = uidSnap.id;
-        } else {
-          const usersCol = collection(db, "tenants", tenantId, "users");
-          const qSnap = await getDocs(query(usersCol, where("email", "==", emailToAuth)));
-          if (!qSnap.empty) {
-            const data = qSnap.docs[0].data() as UserAccount;
-            delete (data as Record<string, unknown>).password;
-            delete (data as Record<string, unknown>).passwordHash;
-            matched = data;
-            matchedDocId = qSnap.docs[0].id;
-          } else if (isBareUsername) {
-            const uSnap = await getDocs(query(usersCol, where("username", "==", normalizedInput)));
-            if (!uSnap.empty) {
-              const data = uSnap.docs[0].data() as UserAccount;
-              delete (data as Record<string, unknown>).password;
-              delete (data as Record<string, unknown>).passwordHash;
-              matched = data;
-              matchedDocId = uSnap.docs[0].id;
-            }
-          }
-          // If still not matched in users collection, check /tenants/{tenantId}/coaches
-          if (!matched) {
-            const coachesSnap = await getDocs(collection(db, "tenants", tenantId, "coaches"));
-            const foundCoachDoc = coachesSnap.docs.find((d) => {
-              const c = d.data() as Partial<Coach>;
-              const cEmail = (c.email || "").trim().toLowerCase();
-              const cUname = (c.username || "").trim().toLowerCase();
-              const cPhone = (c.phone || "").replace(/[\s\-()+]/g, "");
-              return (
-                (cEmail && cEmail === emailToAuth) ||
-                (cUname && cUname === normalizedInput) ||
-                (normalizedPhoneInput.length >= 6 && cPhone && cPhone === normalizedPhoneInput)
-              );
-            });
-            if (foundCoachDoc) {
-              const c = foundCoachDoc.data() as Partial<Coach>;
-              matched = {
-                id: foundCoachDoc.id,
-                name: c.name || emailToAuth.split("@")[0] || "Coach",
-                email: c.email || emailToAuth,
-                username: c.username || emailToAuth.split("@")[0],
-                role: "Coach",
-                branch: c.branch || "HQ",
-                branchScope: "Assigned branch only",
-                active: true,
-                method: "Password",
-              };
-            }
-          }
-        }
-      } catch (err) {
-        console.warn("Could not query firestore for authenticated user:", err);
-      }
-    }
+    const resolved = await resolveVerifiedSession(nativeUser);
 
-    if (matched && matched.active === false) {
+    if (resolved.profile && resolved.profile.active === false) {
       await signOut(auth).catch(() => {});
+      purgeLegacyClientSessionKeys();
+      clearTenantSlug();
+      setUser(null);
+      setPasswordUser(null);
+      setClaims(EMPTY_CLAIMS);
+      setTenantIdState("");
+      setHasNoWorkspace(false);
       return {
         success: false,
         message: "This account has been deactivated. Please contact an Academy Manager.",
       };
     }
 
-    const isSuperAdminEmail = isProtectedSuperAdminEmail(emailToAuth);
-    const resolvedRole =
-      isSuperAdminEmail || isSuperAdminRoleOrEmail(matched?.role, emailToAuth)
-        ? "Super Admin"
-        : normalizeUiRole(matched?.role || (matchedCoachRecord ? "Coach" : "Staff"));
-    const matchedPerms = (matched as Record<string, unknown> | undefined)?.permissions;
-
-    // 3. Construct verified user profile with native auth session
-    const verifiedUser: UserAccount & { permissions?: unknown } = {
-      ...(matched || {}),
-      id: nativeUser.uid,
-      authUid: nativeUser.uid,
-      name:
-        nativeUser.displayName ||
-        (matched?.name && matched.name !== "Georges Matta"
-          ? matched.name
-          : emailToAuth === "geogo3@gmail.com"
-            ? "Georges Khoury"
-            : emailToAuth === "piakerbej@gmail.com" || emailToAuth === "piakerbaje@gmail.com"
-              ? "Pia Kerbej"
-              : emailToAuth === "jess.chakh22@gmail.com"
-                ? "Jess Chakh"
-                : matched?.name || emailToAuth.split("@")[0]),
-      email: nativeUser.email || emailToAuth,
-      username: matched?.username || emailToAuth.split("@")[0],
-      role: resolvedRole,
-      branch: matched?.branch || (isSuperAdminEmail ? "All" : ""),
-      branchScope:
-        matched?.branchScope ||
-        (isSuperAdminEmail || resolvedRole === "Super Admin" || resolvedRole === "Academy Manager"
-          ? "All branches"
-          : "Assigned branch only"),
-      active: true,
-      method: "Password",
-      ...(matchedPerms ? { permissions: matchedPerms } : {}),
-    };
-
-    const cleanUser = stripPassword(verifiedUser);
-
-    // 4. Set active user session in state and storage
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem("vv_auth_session_user", JSON.stringify(cleanUser));
-        window.sessionStorage.setItem("vv_auth_session_user", JSON.stringify(cleanUser));
-      } catch {
-        // ignore
-      }
-    }
-
-    if (db) {
-      try {
-        await bootstrapFirestoreUserDocument(tenantId, nativeUser.uid, cleanUser, matchedPerms);
-        const oldId = matchedDocId || matched?.id;
-        if (oldId && oldId !== nativeUser.uid && oldId.startsWith("u-")) {
-          await deleteDoc(doc(db, "tenants", tenantId, "users", oldId)).catch(() => {});
-        }
-      } catch {
-        // ignore
-      }
-    }
-
     setUser(nativeUser);
-    setPasswordUser(cleanUser);
+    setClaims(resolved.claims);
+    setTenantIdState(resolved.activeTenantId);
+    setPasswordUser(resolved.profile);
+    setHasNoWorkspace(resolved.hasNoWorkspace);
     setLoading(false);
+
+    if (resolved.hasNoWorkspace) {
+      return {
+        success: true,
+        hasNoWorkspace: true,
+        message: "Signed in. No academy workspace is currently assigned to this account.",
+      };
+    }
 
     return {
       success: true,
-      user: cleanUser,
-      message: `Signed in successfully as ${cleanUser.name} (${cleanUser.role}).`,
+      user: resolved.profile || undefined,
+      hasNoWorkspace: false,
+      message: `Signed in successfully as ${resolved.profile?.name || nativeUser.email || "User"}.`,
     };
   };
 
   /**
-   * Self-registration is disabled because only users created by administrators can access.
+   * Self-registration is disabled because accounts are provisioned via academy invitations.
    */
   const registerWithPassword = async (): Promise<{
     success: boolean;
@@ -1462,34 +902,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return {
       success: false,
       message:
-        "Self-service account registration is disabled. User accounts can only be created by an Academy Administrator in Users & Access.",
+        "Self-service account registration is disabled. User accounts are provisioned by Academy Administrators.",
     };
   };
 
   const logOut = async () => {
-    const lockedToDemo = isRbaDemoLocked() || isRbaDemoSandboxActive();
-    if (typeof window !== "undefined") {
-      try {
-        window.sessionStorage.removeItem("vv_auth_session_user");
-        window.localStorage.removeItem("vv_auth_session_user");
-        window.localStorage.removeItem("vescio_active_password_user");
-        window.localStorage.removeItem("vv-password-user");
-        if (lockedToDemo) {
-          // Keep user strictly jailed inside rba-demo and redirect back to /demo-rba launcher
-          setRbaDemoLocked(true);
-          setTenantSlug("rba-demo");
-          setIsDemoLocked(true);
-        }
-      } catch {
-        // ignore
-      }
-    }
-    setPasswordUser(null);
-    if (lockedToDemo) {
-      void ensureRbaDemoAnonymousAuth();
+    if (demoActive) {
+      switchDemoRole("Academy Manager");
       return;
     }
+    purgeLegacyClientSessionKeys();
+    clearTenantSlug();
+    setPasswordUser(null);
     setUser(null);
+    setClaims(EMPTY_CLAIMS);
+    setTenantIdState("");
+    setHasNoWorkspace(false);
     try {
       await signOut(auth);
     } catch (e) {
@@ -1505,10 +933,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         role: passwordUser?.role,
         userRole: passwordUser?.role,
         userBranch: passwordUser?.branch,
-        tenantId: isDemoLocked ? "rba-demo" : getTenantSlug(),
-        isDemoLocked,
+        tenantId,
+        academyId: claims.academyId,
+        claims,
+        isPlatformAdmin: demoActive ? false : claims.platformAdmin,
+        hasNoWorkspace: demoActive ? false : hasNoWorkspace,
+        isDemoLocked: false,
+        isDemoSession: demoActive,
+        demoRole,
+        switchDemoRole,
         loading,
-        ensureRbaDemoAnonymousAuth,
+        refreshClaims,
+        setActiveTenant,
         signInWithGoogle,
         signInWithGoogleToken,
         signInWithPassword,

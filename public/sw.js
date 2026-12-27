@@ -1,5 +1,5 @@
 // Vescio Vector Service Worker - Network-First PWA caching & offline capability
-const CACHE_NAME = "vescio-vector-v4-network-first";
+const CACHE_NAME = "vescio-vector-v5-network-first";
 const STATIC_ASSETS = [
   "/manifest.webmanifest",
   "/favicon.png",
@@ -64,7 +64,10 @@ self.addEventListener("fetch", (event) => {
   }
 
   // HTML navigation requests & JS/CSS bundles: Strictly Network-First with offline cache fallback
-  const isCodeOrNavigation = req.mode === "navigate" || url.pathname.match(/\.(js|mjs|css|html)$/i);
+  const isPdfOrBinaryDownload = url.pathname.match(/\.(pdf|zip|csv|json)$/i);
+  const isCodeOrNavigation =
+    !isPdfOrBinaryDownload &&
+    (req.mode === "navigate" || url.pathname.match(/\.(js|mjs|css|html)$/i));
 
   if (isCodeOrNavigation) {
     event.respondWith(

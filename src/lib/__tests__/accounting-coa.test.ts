@@ -115,7 +115,7 @@ describe("Accounting Chart of Accounts & Double-Entry Engine", () => {
     ).toBe("gym");
   });
 
-  it("normalizes Revenue, Expense, Refund, and LBP-converted entries with balanced Debit and Credit accounts", () => {
+  it("normalizes Revenue, Expense, Refund, and secondary-currency entries with balanced Debit and Credit accounts", () => {
     // 1. Legacy Academy Tuition Revenue (Cash USD)
     const tuitionEntry: LedgerEntry = {
       id: "led-1",
@@ -167,28 +167,28 @@ describe("Accounting Chart of Accounts & Double-Entry Engine", () => {
     expect(normRefund.debitAccount).toBe("4500 · Nexus Kiosk POS Sales");
     expect(normRefund.creditAccount).toBe("1010 · Cash Drawer (USD)");
 
-    // 4. LBP Multi-Currency POS Sale (895,000 LBP @ 89,500 = $10.00 USD)
-    const lbpPosEntry: LedgerEntry = {
+    // 4. Secondary-Currency Multi-Currency POS Sale (20.00 EUR @ 2.00 = $10.00 USD)
+    const eurPosEntry: LedgerEntry = {
       id: "led-4",
       date: "2026-11-04",
       account: "Kiosk POS & Merch Sales",
       category: "Kiosk POS",
       type: "Revenue",
       amount: 0,
-      originalAmount: 895000,
-      currency: "LBP",
-      exchangeRate: 89500,
+      originalAmount: 20,
+      currency: "EUR",
+      exchangeRate: 2,
       status: "Collected",
       paymentMethod: "Cash",
     };
-    const normLbp = normalizeDoubleEntryLedger(lbpPosEntry);
-    expect(normLbp.module).toBe("pos");
-    expect(normLbp.currency).toBe("LBP");
-    expect(normLbp.originalAmount).toBe(895000);
-    expect(normLbp.exchangeRate).toBe(89500);
-    expect(normLbp.amount).toBe(10);
-    expect(normLbp.debitAccount).toBe("1015 · Cash Drawer (LBP — USD Equiv.)");
-    expect(normLbp.creditAccount).toBe("4500 · Nexus Kiosk POS Sales");
+    const normEur = normalizeDoubleEntryLedger(eurPosEntry);
+    expect(normEur.module).toBe("pos");
+    expect(normEur.currency).toBe("EUR");
+    expect(normEur.originalAmount).toBe(20);
+    expect(normEur.exchangeRate).toBe(2);
+    expect(normEur.amount).toBe(10);
+    expect(normEur.debitAccount).toBe("1015 · Cash Drawer (Secondary Currency)");
+    expect(normEur.creditAccount).toBe("4500 · Nexus Kiosk POS Sales");
   });
 
   it("computes a Trial Balance where totalDebits === totalCredits and isBalanced === true", () => {
@@ -239,9 +239,9 @@ describe("Accounting Chart of Accounts & Double-Entry Engine", () => {
         category: "Kiosk POS",
         type: "Revenue",
         amount: 0,
-        originalAmount: 1790000,
-        currency: "LBP",
-        exchangeRate: 89500,
+        originalAmount: 40,
+        currency: "EUR",
+        exchangeRate: 2,
         status: "Collected",
         paymentMethod: "Cash",
       },
@@ -275,8 +275,8 @@ describe("Accounting Chart of Accounts & Double-Entry Engine", () => {
     expect(cashUsdRow.debitTotal).toBe(385); // 250 + 75 + 60
     expect(cashUsdRow.netBalance).toBe(385);
 
-    const cashLbpRow = tb.rows.find((r) => r.code === "1015")!;
-    expect(cashLbpRow.debitTotal).toBe(20); // 1,790,000 / 89,500
-    expect(cashLbpRow.netBalance).toBe(20);
+    const cashSecondaryRow = tb.rows.find((r) => r.code === "1015")!;
+    expect(cashSecondaryRow.debitTotal).toBe(20); // 40 EUR / 2
+    expect(cashSecondaryRow.netBalance).toBe(20);
   });
 });

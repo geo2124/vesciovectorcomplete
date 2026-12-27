@@ -1216,7 +1216,7 @@ export function WhatsAppGroupsManager({
                                   />
                                   <input
                                     type="text"
-                                    placeholder="+961 70 123456"
+                                    placeholder="+1 (555) 123-4567"
                                     value={manualPhone}
                                     onChange={(e) => setManualPhone(e.target.value)}
                                     className="rounded bg-ink-900 px-2 py-1 text-xs font-mono text-ink-100 ring-1 ring-ink-750"
@@ -1628,7 +1628,11 @@ export function WhatsAppGroupsManager({
                 <label className="block font-mono text-[10px] uppercase text-ink-400 mb-1">
                   Phone Number
                 </label>
-                <Input value={manualPhone} onChange={setManualPhone} placeholder="+961 70 123456" />
+                <Input
+                  value={manualPhone}
+                  onChange={setManualPhone}
+                  placeholder="+1 (555) 123-4567"
+                />
               </div>
               <div>
                 <label className="block font-mono text-[10px] uppercase text-ink-400 mb-1">
@@ -1747,7 +1751,7 @@ export function WhatsAppGroupsManager({
               <Input
                 value={form.adminPhone}
                 onChange={(v) => setForm({ ...form, adminPhone: v })}
-                placeholder="e.g. +961 70 123456"
+                placeholder="e.g. +1 (555) 123-4567"
               />
             </Field>
           </div>

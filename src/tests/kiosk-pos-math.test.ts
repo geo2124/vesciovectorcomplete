@@ -3,7 +3,7 @@ import {
   calculatePosCartTotals,
   convertPosCurrency,
   calculatePosStockDeduction,
-  DEFAULT_LBP_PER_USD_RATE,
+  DEFAULT_EXCHANGE_RATE,
 } from "../components/nexus-pos-module";
 import type { PosCartLineItem, PosCatalogItem } from "../lib/data-store";
 
@@ -23,8 +23,8 @@ const makeCatalogItem = (overrides: Partial<PosCatalogItem> = {}): PosCatalogIte
   ...overrides,
 });
 
-describe("Kiosk POS Cart Totals, Discounts, Stock Deduction & LBP/USD Conversion Math", () => {
-  it("calculates cart subtotal, item-level and cart-level discounts, VAT tax, and cash change due in USD and LBP", () => {
+describe("Kiosk POS Cart Totals, Discounts, Stock Deduction & Multi-Currency Conversion Math", () => {
+  it("calculates cart subtotal, item-level and cart-level discounts, VAT tax, and cash change due across currencies", () => {
     const line1: PosCartLineItem = {
       itemId: "pos-drink-1",
       name: "Isotonic Sports Drink",
@@ -54,29 +54,29 @@ describe("Kiosk POS Cart Totals, Discounts, Stock Deduction & LBP/USD Conversion
       cartDiscount: 3,
       amountTendered: 20,
       paymentMethod: "Cash",
-      lbpRate: 89500,
+      exchangeRate: 0.92,
     });
 
     expect(totals.subtotal).toBe(21);
     expect(totals.discount).toBe(3);
     expect(totals.taxTotal).toBe(0.9);
     expect(totals.total).toBe(18.9);
-    expect(totals.totalLbp).toBe(Math.round(18.9 * 89500));
+    expect(totals.totalConverted).toBe(Number((18.9 * 0.92).toFixed(2)));
     expect(totals.changeDue).toBe(1.1);
-    expect(totals.changeDueLbp).toBe(Math.round(1.1 * 89500));
+    expect(totals.changeDueConverted).toBe(Number((1.1 * 0.92).toFixed(2)));
   });
 
-  it("converts bidirectionally between USD and LBP using the configured exchange rate", () => {
-    const usdToLbp = convertPosCurrency({ amountUsd: 10, lbpRate: 89500 });
-    expect(usdToLbp.usd).toBe(10);
-    expect(usdToLbp.lbp).toBe(895000);
+  it("converts bidirectionally between base and secondary currency using the configured exchange rate", () => {
+    const baseToSecondary = convertPosCurrency({ amountBase: 10, exchangeRate: 0.92 });
+    expect(baseToSecondary.base).toBe(10);
+    expect(baseToSecondary.secondary).toBe(9.2);
 
-    const lbpToUsd = convertPosCurrency({ amountLbp: 179000, lbpRate: 89500 });
-    expect(lbpToUsd.lbp).toBe(179000);
-    expect(lbpToUsd.usd).toBe(2);
+    const secondaryToBase = convertPosCurrency({ amountSecondary: 18.4, exchangeRate: 0.92 });
+    expect(secondaryToBase.secondary).toBe(18.4);
+    expect(secondaryToBase.base).toBe(20);
 
-    const defaultRateConv = convertPosCurrency({ amountUsd: 1 });
-    expect(defaultRateConv.lbp).toBe(DEFAULT_LBP_PER_USD_RATE);
+    const defaultRateConv = convertPosCurrency({ amountBase: 1 });
+    expect(defaultRateConv.secondary).toBe(DEFAULT_EXCHANGE_RATE);
   });
 
   it("deducts physical inventory stock accurately, leaves unlimited pass items (>= 999) untouched, and throws on insufficient stock", () => {

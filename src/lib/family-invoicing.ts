@@ -114,7 +114,7 @@ export function detectFamilyGroups(
     const normPhone = normalizePhone(p.parentPhone || p.guardianPhone);
     const normName = normalizeName(p.parent || p.guardianName);
 
-    // Prefer explicit familyId if provided, then phone (e.g. +96170123456), fallback to normalized guardian name
+    // Prefer explicit familyId if provided, then phone (e.g. +15551234567), fallback to normalized guardian name
     const familyKey = normFamilyId
       ? `fam_${normFamilyId}`
       : normPhone

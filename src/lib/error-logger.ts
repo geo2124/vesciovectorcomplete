@@ -12,16 +12,25 @@ import {
 } from "firebase/firestore";
 import { toast } from "sonner";
 import { db as firestore, auth } from "./firebase";
+import { isDemoMode } from "./demo-config";
 import { getTenantSlug } from "./utils";
 import { recordDiagnosticAndCaptureSentry, setSentryUserContext } from "./sentry-init";
 
-export const SYSTEM_ADMIN_EMAIL = "geogo3@gmail.com";
-export const ISSUE_EMAIL_SUBJECT = "technical issue for academy software";
+export const DIAGNOSTICS_ENDPOINT =
+  typeof import.meta.env.VITE_DIAGNOSTICS_ENDPOINT === "string"
+    ? import.meta.env.VITE_DIAGNOSTICS_ENDPOINT.trim()
+    : "";
 
-export const isMasterOwner = (email?: string | null): boolean =>
-  String(email || "")
-    .trim()
-    .toLowerCase() === SYSTEM_ADMIN_EMAIL;
+export const SYSTEM_ADMIN_EMAIL =
+  typeof import.meta.env.VITE_SUPPORT_EMAIL === "string"
+    ? import.meta.env.VITE_SUPPORT_EMAIL.trim()
+    : "";
+
+export function isDiagnosticsEndpointConfigured(): boolean {
+  return Boolean(DIAGNOSTICS_ENDPOINT);
+}
+
+export const ISSUE_EMAIL_SUBJECT = "technical issue for academy software";
 
 export interface SystemErrorLog {
   id: string;
@@ -133,7 +142,7 @@ function resolveUserContext(overrides?: Partial<TelemetryUserContext>): Required
     overrides?.tenantId ||
     activeUserContext.tenantId ||
     (typeof window !== "undefined" ? getTenantSlug() : "") ||
-    "donbosco";
+    "unassigned";
 
   let userEmail = overrides?.userEmail || activeUserContext.userEmail || "";
   let userName = overrides?.userName || activeUserContext.userName || "";
@@ -175,7 +184,7 @@ function resolveUserContext(overrides?: Partial<TelemetryUserContext>): Required
   }
 
   return {
-    tenantId: tenantId || "donbosco",
+    tenantId: tenantId || "unassigned",
     userEmail: userEmail || "anonymous",
     userName: userName || userEmail || "Academy User",
     userRole: userRole || "Unknown Role",
@@ -345,7 +354,7 @@ function sanitizeLogForFirestore(entry: SystemErrorLog): Record<string, string> 
   const clean: Record<string, string> = {
     id: String(entry.id || ""),
     timestamp: String(entry.timestamp || new Date().toISOString()),
-    tenantId: String(entry.tenantId || "donbosco"),
+    tenantId: String(entry.tenantId || "unassigned"),
     userEmail: String(entry.userEmail || "anonymous"),
     userRole: String(entry.userRole || "Unknown Role"),
     userBranch: String(entry.userBranch || "All"),
@@ -494,8 +503,8 @@ export function buildAiStudioPromptBlock(
   const formattedAiDiagnosticReport = formatDiagnosticReportForAI(logs, options?.maxCount ?? 20);
 
   return [
-    "=== PASTE THIS BLOCK DIRECTLY INTO AI STUDIO ===",
-    "Fix the following production issue reported on Vescio Vector (Don Bosco Academy):",
+    "=== DIAGNOSTIC REPORT ===",
+    `Fix the following production issue reported on Vescio Vector (${ctx.tenantId}):`,
     `- Reporter: ${userEmail} (${userRole} -${userBranch})`,
     `- Route: ${route}`,
     `- User Description: ${userNote}`,
@@ -515,11 +524,10 @@ function escapeHtml(str: string): string {
 }
 
 /**
- * Dispatches a comprehensive technical issue diagnostic report to `geogo3@gmail.com`
- * with subject `"technical issue for academy software"` across 3 resilient layers:
+ * Dispatches a comprehensive technical issue diagnostic report to configured platform support
+ * with subject `"technical issue for academy software"` across resilient layers:
  * 1) Configured Academy Email Webhook
- * 2) Zero-Config Direct Email Relay (FormSubmit AJAX)
- * 3) Guaranteed Firestore Cloud Persistence (`/tenants/{tenantId}/errorLogs/{reportId}`) + In-App Alert to `geogo3@gmail.com`
+ * 2) Guaranteed Firestore Cloud Persistence (`/tenants/{tenantId}/errorLogs/{reportId}`) + In-App Alert to Super Admins
  */
 export async function sendDiagnosticReportToSystemAdmin(options: {
   trigger: "manual_user_report" | "auto_critical_error";
@@ -540,7 +548,7 @@ export async function sendDiagnosticReportToSystemAdmin(options: {
   const userName = options.currentUser?.name || ctx.userName || userEmail;
   const userRole = options.currentUser?.role || ctx.userRole;
   const userBranch = options.currentUser?.branch || ctx.userBranch;
-  const tenantId = options.tenantId || ctx.tenantId || "donbosco";
+  const tenantId = options.tenantId || ctx.tenantId || "unassigned";
   const route =
     options.specificError?.route ||
     (typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/");
@@ -561,8 +569,8 @@ export async function sendDiagnosticReportToSystemAdmin(options: {
 
   const formattedAiDiagnosticReport = formatDiagnosticReportForAI(combinedLogs, 20);
   const aiPromptText = [
-    "=== PASTE THIS BLOCK DIRECTLY INTO AI STUDIO ===",
-    "Fix the following production issue reported on Vescio Vector (Don Bosco Academy):",
+    "=== DIAGNOSTIC REPORT ===",
+    `Production issue reported on Vescio Vector (${tenantId}):`,
     `- Reporter: ${userEmail} (${userRole} -${userBranch})`,
     `- Route: ${route}`,
     `- User Description: ${cleanNote || "Automated system error trigger"}`,
@@ -639,70 +647,49 @@ export async function sendDiagnosticReportToSystemAdmin(options: {
       : `rep_${Date.now()}_${(crypto.getRandomValues(new Uint32Array(1))[0] / 0x100000000).toString(36).slice(2, 8)}`;
 
   const isE2EBypass =
-    typeof import.meta !== "undefined" && import.meta.env?.VITE_E2E_BYPASS_AUTH === "true";
+    typeof import.meta !== "undefined" &&
+    !import.meta.env?.PROD &&
+    import.meta.env?.VITE_E2E_BYPASS_AUTH === "true";
 
-  // Layer 1: Configured Academy Email Webhook
-  const notifServices = activeUserContext.notificationServices;
-  if (!isE2EBypass && notifServices?.emailEnabled && notifServices?.emailWebhookUrl?.trim()) {
+  // Layer 1: Optional External Diagnostics Endpoint (VITE_DIAGNOSTICS_ENDPOINT — cleanly disabled when unset)
+  if (!isE2EBypass && DIAGNOSTICS_ENDPOINT) {
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 2500);
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        ...(notifServices.emailApiKey
-          ? {
-              Authorization: `Bearer ${notifServices.emailApiKey}`,
-              "x-api-key": notifServices.emailApiKey,
-            }
-          : {}),
-      };
-      await fetch(notifServices.emailWebhookUrl.trim(), {
+      await fetch(DIAGNOSTICS_ENDPOINT, {
         method: "POST",
-        headers,
+        headers: {
+          "Content-Type": "application/json",
+        },
         signal: controller.signal,
         body: JSON.stringify({
-          to: SYSTEM_ADMIN_EMAIL,
+          reportId,
+          tenantId,
+          trigger: options.trigger,
           subject: ISSUE_EMAIL_SUBJECT,
+          ...(SYSTEM_ADMIN_EMAIL ? { to: SYSTEM_ADMIN_EMAIL } : {}),
+          reporter: {
+            email: userEmail,
+            name: userName,
+            role: userRole,
+            branch: userBranch,
+          },
+          route,
+          url: fullUrl,
+          deviceInfo,
+          timestamp,
+          description: descriptionText,
           text: emailBodyText,
           html: emailBodyHtml,
         }),
       });
       clearTimeout(timeoutId);
     } catch {
-      /* Continue to Layer 2 and Layer 3 */
+      /* Continue to Cloud Persistence */
     }
   }
 
-  // Layer 2: Zero-Config Direct Email Relay to geogo3@gmail.com
-  if (!isE2EBypass && typeof fetch !== "undefined") {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2500);
-      await fetch(`https://formsubmit.co/ajax/${SYSTEM_ADMIN_EMAIL}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          _subject: ISSUE_EMAIL_SUBJECT,
-          _template: "box",
-          reporter: userEmail,
-          role: userRole,
-          route: fullUrl,
-          description: cleanNote || "Automated Error Report",
-          ai_studio_paste_block: formattedAiDiagnosticReport,
-          full_ai_prompt: aiPromptText,
-        }),
-      });
-      clearTimeout(timeoutId);
-    } catch {
-      /* Silent catch so offline / adblock environments still complete Layer 3 */
-    }
-  }
-
-  // Layer 3: Guaranteed Firestore Cloud Persistence + In-App Alert to geogo3@gmail.com
+  // Layer 2: Guaranteed Firestore Cloud Persistence + In-App Alert to Super Admins
   const reportEntry: SystemErrorLog = {
     id: reportId,
     timestamp: options.specificError?.timestamp || timestamp,
@@ -730,7 +717,7 @@ export async function sendDiagnosticReportToSystemAdmin(options: {
       : {}),
     deviceInfo,
     subject: ISSUE_EMAIL_SUBJECT,
-    to: SYSTEM_ADMIN_EMAIL,
+    ...(SYSTEM_ADMIN_EMAIL ? { to: SYSTEM_ADMIN_EMAIL } : {}),
     description: descriptionText,
     aiPromptText,
     trigger: options.trigger,
@@ -738,7 +725,14 @@ export async function sendDiagnosticReportToSystemAdmin(options: {
 
   saveLocalErrorLog(reportEntry);
 
-  if (!isE2EBypass && firestore && tenantId && auth?.currentUser) {
+  if (
+    !isDemoMode() &&
+    !isE2EBypass &&
+    firestore &&
+    tenantId &&
+    tenantId !== "unassigned" &&
+    auth?.currentUser
+  ) {
     try {
       const sanitized = sanitizeLogForFirestore(reportEntry);
       await setDoc(doc(firestore, "tenants", tenantId, "errorLogs", reportId), sanitized, {
@@ -748,7 +742,7 @@ export async function sendDiagnosticReportToSystemAdmin(options: {
       /* Ignore cloud write permission errors */
     }
 
-    // Create an in-app notification in db.notifications targeted exclusively to geogo3@gmail.com
+    // Create an in-app notification in db.notifications targeted to Super Admins
     try {
       const notifId = `notif-issue-${reportId}`;
       const notifPayload = {
@@ -761,8 +755,8 @@ export async function sendDiagnosticReportToSystemAdmin(options: {
         message: `[${ISSUE_EMAIL_SUBJECT}] ${descriptionText.slice(0, 220)} (Route: ${route})`,
         type: "system" as const,
         targetRoles: ["super_admin" as const],
-        targetUserId: SYSTEM_ADMIN_EMAIL,
-        actionUrl: "/settings?tab=diagnostics",
+        targetUserId: SYSTEM_ADMIN_EMAIL || "",
+        actionUrl: "/app/settings?tab=diagnostics",
         createdAt: timestamp,
         readBy: [] as string[],
         dismissedBy: [] as string[],
@@ -801,7 +795,7 @@ export interface LogSystemErrorInput {
  * Records an error in the dual-layer Flight Recorder:
  * 1) Immediate synchronous write to localStorage ring buffer ("vv_error_flight_recorder", max 100 items)
  * 2) Asynchronous non-blocking write to Firestore /tenants/{tenantId}/errorLogs/{logId}
- * 3) Automatic background report to geogo3@gmail.com (debounced to max 1 per 60s per unique error message)
+ * 3) Automatic background report to platform diagnostics (debounced to max 1 per 60s per unique error message)
  */
 export function logSystemError(input: LogSystemErrorInput): SystemErrorLog | null {
   if (isLoggingInProgress) return null;
@@ -889,7 +883,7 @@ export function logSystemError(input: LogSystemErrorInput): SystemErrorLog | nul
     saveLocalErrorLog(logEntry);
 
     // Layer 2: Asynchronous Cloud Sync to /tenants/{tenantId}/errorLogs/{logId}
-    if (firestore && ctx.tenantId && auth?.currentUser) {
+    if (!isDemoMode() && firestore && ctx.tenantId && auth?.currentUser) {
       const sanitized = sanitizeLogForFirestore(logEntry);
       const docRef = doc(firestore, "tenants", ctx.tenantId, "errorLogs", id);
       void setDoc(docRef, sanitized).catch(() => {
@@ -897,17 +891,14 @@ export function logSystemError(input: LogSystemErrorInput): SystemErrorLog | nul
       });
     }
 
-    // Layer 3: Automatic Background Email & Admin Notification Dispatch (debounced 60s, gated behind explicit opt-in flag in Staging / non-production)
-    const isAutoExternalRelayEnabled =
-      typeof import.meta !== "undefined" &&
-      import.meta.env?.VITE_ENABLE_EXTERNAL_ERROR_EMAIL_RELAY === "true";
+    // Layer 3: Automatic Background Diagnostics Dispatch (debounced 60s, enabled strictly when VITE_DIAGNOSTICS_ENDPOINT is configured)
     const watchedAutoSources = new Set<SystemErrorLog["source"]>([
       "firestore_write",
       "transaction",
       "runtime_error",
       "unhandled_promise",
     ]);
-    if (isAutoExternalRelayEnabled && watchedAutoSources.has(input.source)) {
+    if (DIAGNOSTICS_ENDPOINT && watchedAutoSources.has(input.source)) {
       const uniqueErrorKey = `${input.source}::${errorMessage.slice(0, 180)}`;
       const lastDispatchedAt = autoEmailDebounceMap.get(uniqueErrorKey) || 0;
       if (nowMs - lastDispatchedAt >= AUTO_EMAIL_DEBOUNCE_MS) {
@@ -993,7 +984,7 @@ export async function copyDiagnosticReportToClipboard(
 
 export function exportErrorLogsJson(logs: SystemErrorLog[], tenantId?: string): void {
   if (typeof window === "undefined") return;
-  const slug = tenantId || resolveUserContext().tenantId || "donbosco";
+  const slug = tenantId || resolveUserContext().tenantId || "unassigned";
   const blob = new Blob([JSON.stringify(logs, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -1017,7 +1008,7 @@ export async function clearErrorLogs(tenantId?: string): Promise<void> {
   }
 
   const targetTenant = tenantId || resolveUserContext().tenantId;
-  if (firestore && targetTenant && auth?.currentUser) {
+  if (!isDemoMode() && firestore && targetTenant && auth?.currentUser) {
     try {
       const colRef = collection(firestore, "tenants", targetTenant, "errorLogs");
       const snap = await getDocs(colRef);
@@ -1153,7 +1144,7 @@ export function initGlobalErrorTelemetry(): void {
  * with the local device `localStorage` ring buffer.
  */
 export function useSystemErrorLogs(tenantIdOverride?: string) {
-  const resolvedTenant = tenantIdOverride || getTenantSlug() || "donbosco";
+  const resolvedTenant = tenantIdOverride || getTenantSlug() || "";
   const [localLogs, setLocalLogs] = useState<SystemErrorLog[]>([]);
   const [cloudLogs, setCloudLogs] = useState<SystemErrorLog[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -1172,7 +1163,7 @@ export function useSystemErrorLogs(tenantIdOverride?: string) {
   }, []);
 
   useEffect(() => {
-    if (!firestore || !resolvedTenant || !auth?.currentUser) {
+    if (isDemoMode() || !firestore || !resolvedTenant || !auth?.currentUser) {
       setLoading(false);
       return;
     }

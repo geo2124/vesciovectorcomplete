@@ -1,6 +1,7 @@
 import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { signInAnonymously } from "firebase/auth";
 import { storage, auth } from "./firebase";
+import { isDemoMode } from "./demo-config";
 
 export type DocumentAttachment = {
   id: string;
@@ -94,6 +95,9 @@ export async function uploadToStorage(
   path: string,
   metadata?: { contentType?: string; customMetadata?: Record<string, string> },
 ): Promise<string> {
+  if (isDemoMode()) {
+    return await fileToSafeDataUrl(file);
+  }
   try {
     if (!storage || typeof storage.app === "undefined") {
       return await fileToSafeDataUrl(file);
@@ -151,7 +155,10 @@ export async function uploadDocumentAttachment(
   customLabel?: string,
   customType?: string,
 ): Promise<DocumentAttachment> {
-  const safeTenant = tenantId || "donbosco";
+  const safeTenant = tenantId.trim();
+  if (!safeTenant) {
+    throw new Error("Active workspace tenantId is required to upload documents.");
+  }
   const safeEntityId = entityId || `doc_${Date.now().toString(36)}`;
   const cleanName = (file.name || "document").replace(/[^a-zA-Z0-9.-]/g, "_");
   const timestamp = Date.now();

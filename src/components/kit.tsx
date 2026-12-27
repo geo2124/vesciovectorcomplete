@@ -393,7 +393,6 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   USD: "$",
   EUR: "€",
   GBP: "£",
-  LBP: "LBP ",
   AED: "AED ",
   SAR: "SAR ",
   QAR: "QAR ",

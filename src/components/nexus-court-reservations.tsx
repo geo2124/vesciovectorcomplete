@@ -463,7 +463,7 @@ export function NexusCourtReservationsModule({
     const created: Branch = {
       id: uid("br"),
       name: activeBranchName || "Main Branch",
-      city: "Beirut",
+      city: "",
       address: "Main Facility Campus",
       manager: currentUser?.name || "Branch Manager",
       operatingHours: "08:00 - 23:00",
@@ -2960,7 +2960,7 @@ export function NexusCourtReservationsModule({
               <Input
                 value={bookingForm.phone}
                 onChange={(v) => setBookingForm({ ...bookingForm, phone: v })}
-                placeholder="+961 70 000 000"
+                placeholder="+1 (555) 000-0000"
               />
             </Field>
           </div>
@@ -3554,7 +3554,10 @@ export function NexusCourtReservationsModule({
                           label: "Bank Transfer (Post to Financial Ledger)",
                           value: "Bank Transfer",
                         },
-                        { label: "Wish / OMT (Post to Financial Ledger)", value: "Wish / OMT" },
+                        {
+                          label: "Online Payment (Post to Financial Ledger)",
+                          value: "Online Payment",
+                        },
                         ...(selectedSessionItem.reservation?.linkedPlayerId ||
                         selectedSessionItem.seedReservation?.linkedPlayerId
                           ? [

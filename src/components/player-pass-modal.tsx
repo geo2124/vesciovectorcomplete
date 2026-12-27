@@ -26,8 +26,8 @@ export function PlayerPassModal({ player, open, onClose }: PlayerPassModalProps)
     typeof window !== "undefined" && window.location.origin
       ? window.location.origin
       : "https://vesciovector.app";
-  const playerProfileUrl = `${origin}/players?playerId=${encodeURIComponent(player.id)}`;
-  const passPayload = `${origin}/sessions?scanPlayerId=${encodeURIComponent(player.id)}${
+  const playerProfileUrl = `${origin}/app/players?playerId=${encodeURIComponent(player.id)}`;
+  const passPayload = `${origin}/app/sessions?scanPlayerId=${encodeURIComponent(player.id)}${
     nextSession ? `&sessionId=${encodeURIComponent(nextSession.id)}` : ""
   }&profileUrl=${encodeURIComponent(playerProfileUrl)}`;
 
@@ -452,7 +452,7 @@ export function PlayerPassModal({ player, open, onClose }: PlayerPassModalProps)
             <div className="flex items-center justify-between gap-2">
               <span className="text-ink-500 uppercase">Attendance URL:</span>
               <span className="text-court-300 truncate" title={passPayload}>
-                /sessions?scanPlayerId={player.id}
+                /app/sessions?scanPlayerId={player.id}
                 {nextSession ? `&sessionId=${nextSession.id}` : ""}
               </span>
             </div>
@@ -464,14 +464,14 @@ export function PlayerPassModal({ player, open, onClose }: PlayerPassModalProps)
                   e.preventDefault();
                   onClose();
                   navigate({
-                    to: "/players",
+                    to: "/app/players",
                     search: { playerId: player.id } as never,
                   });
                 }}
                 className="text-emerald-400 hover:underline truncate"
                 title={playerProfileUrl}
               >
-                /players?playerId={player.id}
+                /app/players?playerId={player.id}
               </a>
             </div>
           </div>
@@ -481,7 +481,7 @@ export function PlayerPassModal({ player, open, onClose }: PlayerPassModalProps)
               onClick={() => {
                 onClose();
                 navigate({
-                  to: "/sessions",
+                  to: "/app/sessions",
                   search: {
                     scanPlayerId: player.id,
                     ...(nextSession ? { sessionId: nextSession.id } : {}),
@@ -499,7 +499,7 @@ export function PlayerPassModal({ player, open, onClose }: PlayerPassModalProps)
               onClick={() => {
                 onClose();
                 navigate({
-                  to: "/players",
+                  to: "/app/players",
                   search: { playerId: player.id } as never,
                 });
               }}

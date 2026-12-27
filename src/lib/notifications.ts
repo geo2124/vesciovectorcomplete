@@ -1,6 +1,7 @@
 import { doc, getDoc } from "firebase/firestore";
 import { money } from "@/components/kit";
 import { db as firestore } from "./firebase";
+import { isDemoMode } from "./demo-config";
 import { getTenantSlug } from "./utils";
 
 export type DispatchChannel = "SMS" | "Email" | "WhatsApp";
@@ -105,9 +106,9 @@ export async function dispatchNotification(
         targetTeam: payload.targetTeam,
         targetUserId: payload.targetUserId,
         actionUrl: isBroadcast
-          ? "/settings?tab=communications"
+          ? "/app/settings?tab=communications"
           : isBilling
-            ? "/accounting"
+            ? "/app/accounting"
             : undefined,
         createdAt: timestamp,
         readBy: [],
@@ -127,6 +128,7 @@ export async function dispatchNotification(
     explicitKey?: string,
   ): Promise<string> => {
     if (explicitKey?.trim()) return explicitKey.trim();
+    if (isDemoMode()) return "";
     try {
       const tenantId = getTenantSlug();
       if (!tenantId || !firestore) return "";
@@ -348,9 +350,18 @@ export function resolveSafeNotificationActionUrl(
 ): string | null {
   if (!actionUrl || !actionUrl.trim()) return null;
   const trimmedUrl = actionUrl.trim();
-  const pathPart = trimmedUrl.split("?")[0].toLowerCase();
+  const normalizedUrl =
+    trimmedUrl.startsWith("/app/") ||
+    trimmedUrl === "/app" ||
+    trimmedUrl.startsWith("/control-center") ||
+    trimmedUrl.startsWith("http")
+      ? trimmedUrl
+      : trimmedUrl.startsWith("/")
+        ? `/app${trimmedUrl}`
+        : trimmedUrl;
+  const pathPart = normalizedUrl.split("?")[0].toLowerCase();
 
-  // Coaches operate exclusively inside `/coach`
+  // Coaches operate exclusively inside `/app/coach`
   const isCoachRole =
     role === "coach" &&
     (!userRoleName ||
@@ -359,40 +370,40 @@ export function resolveSafeNotificationActionUrl(
 
   if (isCoachRole || userRoleName?.trim().toLowerCase() === "coach") {
     if (
-      pathPart.startsWith("/coach") ||
-      pathPart.startsWith("/technical") ||
-      pathPart.startsWith("/sessions") ||
-      pathPart.startsWith("/calendar") ||
-      pathPart.startsWith("/plans") ||
-      pathPart.startsWith("/accounting")
+      pathPart.startsWith("/app/coach") ||
+      pathPart.startsWith("/app/technical") ||
+      pathPart.startsWith("/app/sessions") ||
+      pathPart.startsWith("/app/calendar") ||
+      pathPart.startsWith("/app/plans") ||
+      pathPart.startsWith("/app/accounting")
     ) {
-      return "/coach";
+      return "/app/coach";
     }
     return null;
   }
 
   if (role === "super_admin") {
-    return trimmedUrl;
+    return normalizedUrl;
   }
 
   // Map route prefixes to RBAC module keys
   const moduleMap: Record<string, string> = {
-    "/accounting": "accounting",
-    "/merchandise": "merchandise",
-    "/technical": "drills",
-    "/sessions": "sessions",
-    "/calendar": "sessions",
-    "/players": "players",
-    "/teams": "teams",
-    "/branches": "branches",
-    "/staff": "staff",
-    "/settings": "settings",
-    "/users": "users",
+    "/app/accounting": "accounting",
+    "/app/merchandise": "merchandise",
+    "/app/technical": "drills",
+    "/app/sessions": "sessions",
+    "/app/calendar": "sessions",
+    "/app/players": "players",
+    "/app/teams": "teams",
+    "/app/branches": "branches",
+    "/app/staff": "staff",
+    "/app/settings": "settings",
+    "/app/users": "users",
   };
 
   const matchedPrefix = Object.keys(moduleMap).find((prefix) => pathPart.startsWith(prefix));
   if (!matchedPrefix) {
-    return trimmedUrl;
+    return normalizedUrl;
   }
 
   const moduleKey = moduleMap[matchedPrefix];
@@ -405,7 +416,7 @@ export function resolveSafeNotificationActionUrl(
   };
 
   if (mergedPermissions[moduleKey]?.read) {
-    return trimmedUrl;
+    return normalizedUrl;
   }
 
   // Built-in role allowances
@@ -413,16 +424,16 @@ export function resolveSafeNotificationActionUrl(
     role === "branch_manager" &&
     ["accounting", "merchandise", "sessions", "players", "teams", "branches"].includes(moduleKey)
   ) {
-    return trimmedUrl;
+    return normalizedUrl;
   }
   if (
     role === "technical_director" &&
     ["drills", "sessions", "players", "teams"].includes(moduleKey)
   ) {
-    return trimmedUrl;
+    return normalizedUrl;
   }
   if (role === "accountant" && ["accounting", "merchandise", "players"].includes(moduleKey)) {
-    return trimmedUrl;
+    return normalizedUrl;
   }
 
   return null;
@@ -462,17 +473,8 @@ export function isNotificationVisibleToUser(
 
   // 1. Specific User Targeting Check
   if (notif.targetUserId && notif.targetUserId.trim()) {
-    const targetTrimmed = notif.targetUserId.trim();
-    const targetLower = targetTrimmed.toLowerCase();
-    // Strictly isolate notifications targeted to master owner geogo3@gmail.com
-    if (targetLower === "geogo3@gmail.com") {
-      if (!userKeys.some((k) => k.trim().toLowerCase() === "geogo3@gmail.com")) {
-        return false;
-      }
-    } else if (
-      role !== "super_admin" &&
-      !userKeys.some((k) => k.trim().toLowerCase() === targetLower)
-    ) {
+    const targetLower = notif.targetUserId.trim().toLowerCase();
+    if (role !== "super_admin" && !userKeys.some((k) => k.trim().toLowerCase() === targetLower)) {
       return false;
     }
   }
@@ -945,7 +947,7 @@ export async function dispatchInventoryAlert(
     type: "inventory",
     targetRoles: ["super_admin", "accountant", "branch_manager"],
     targetBranchId: params.branch || undefined,
-    actionUrl: "/merchandise",
+    actionUrl: "/app/merchandise",
     createdAt: new Date().toISOString(),
     readBy: [],
     dismissedBy: [],
@@ -975,7 +977,7 @@ export async function dispatchBillingAlert(
     type: "billing",
     targetRoles: ["super_admin", "accountant", "branch_manager"],
     targetBranchId: params.branch || undefined,
-    actionUrl: "/accounting",
+    actionUrl: "/app/accounting",
     createdAt: new Date().toISOString(),
     readBy: [],
     dismissedBy: [],
@@ -1002,7 +1004,7 @@ export async function dispatchCurriculumAlert(
     message: `The Technical Director has published "${params.drillTitle}" under ${params.category} curriculum.`,
     type: "curriculum",
     targetRoles: ["coach", "super_admin", "technical_director"],
-    actionUrl: "/coach",
+    actionUrl: "/app/coach",
     createdAt: new Date().toISOString(),
     readBy: [],
     dismissedBy: [],
@@ -1032,7 +1034,7 @@ export async function dispatchAttendanceGuardrailAlert(
     targetRoles: ["super_admin", "branch_manager", "coach"],
     targetBranchId: params.playerBranch || undefined,
     targetTeam: params.targetTeam || params.playerTeam || undefined,
-    actionUrl: params.sessionId ? `/sessions?sessionId=${params.sessionId}` : "/sessions",
+    actionUrl: params.sessionId ? `/app/sessions?sessionId=${params.sessionId}` : "/app/sessions",
     createdAt: new Date().toISOString(),
     readBy: [],
     dismissedBy: [],

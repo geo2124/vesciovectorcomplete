@@ -25,8 +25,8 @@ export const CHART_OF_ACCOUNTS: readonly ChartOfAccountItem[] = [
   },
   {
     code: "1015",
-    name: "Cash Drawer (LBP — USD Equiv.)",
-    label: "1015 · Cash Drawer (LBP — USD Equiv.)",
+    name: "Cash Drawer (Secondary Currency)",
+    label: "1015 · Cash Drawer (Secondary Currency)",
     category: "Asset",
     normalBalance: "Debit",
   },
@@ -372,7 +372,7 @@ export function inferLedgerModule(entry: Partial<LedgerEntry>): LedgerModule {
 function resolveSettlementAssetAccount(
   entry: Partial<LedgerEntry>,
   module: LedgerModule,
-  currency: "USD" | "LBP",
+  currency: string,
   isRevenueLeg: boolean,
 ): string {
   const accText = `${entry.account ?? ""} ${entry.category ?? ""}`.toLowerCase();
@@ -403,7 +403,7 @@ function resolveSettlementAssetAccount(
     return COA_BY_CODE["2010"].label;
   }
 
-  // Bank / Card / Transfer / Check / Online / Whish / OMT
+  // Bank / Card / Transfer / Check / Online Payment
   if (
     methodText.includes("bank") ||
     methodText.includes("card") ||
@@ -416,8 +416,8 @@ function resolveSettlementAssetAccount(
     return COA_BY_CODE["1020"].label;
   }
 
-  // Cash in LBP vs USD
-  if (currency === "LBP") {
+  // Cash in secondary currency vs base USD
+  if (currency.toUpperCase() !== "USD") {
     return COA_BY_CODE["1015"].label;
   }
 
@@ -541,7 +541,7 @@ export type NormalizedLedgerEntry = LedgerEntry & {
   module: LedgerModule;
   debitAccount: string;
   creditAccount: string;
-  currency: "USD" | "LBP";
+  currency: string;
   originalAmount: number;
   exchangeRate: number;
 };
@@ -560,30 +560,29 @@ export function roundToCents(value: number): number {
  */
 export function normalizeDoubleEntryLedger(entry: LedgerEntry): NormalizedLedgerEntry {
   const module = inferLedgerModule(entry);
-  const currency: "USD" | "LBP" = entry.currency === "LBP" ? "LBP" : "USD";
+  const currency =
+    typeof entry.currency === "string" && entry.currency.trim().length > 0
+      ? entry.currency.trim().toUpperCase()
+      : "USD";
   const exchangeRate =
-    typeof entry.exchangeRate === "number" && entry.exchangeRate > 0
-      ? entry.exchangeRate
-      : currency === "LBP"
-        ? 89500
-        : 1;
+    typeof entry.exchangeRate === "number" && entry.exchangeRate > 0 ? entry.exchangeRate : 1;
 
   const hasExplicitOriginal =
     typeof entry.originalAmount === "number" && !Number.isNaN(entry.originalAmount);
 
-  // If currency is LBP and originalAmount is provided, derive USD amount if amount matches originalAmount or is not yet converted
+  // If secondary currency has an explicit exchangeRate !== 1, convert between originalAmount and base USD amount
   let usdAmount = Math.abs(Number(entry.amount) || 0);
   let originalAmount = hasExplicitOriginal ? Math.abs(Number(entry.originalAmount)) : usdAmount;
 
-  if (currency === "LBP" && exchangeRate > 1) {
+  if (currency !== "USD" && exchangeRate !== 1) {
     if (hasExplicitOriginal && (usdAmount === 0 || usdAmount === originalAmount)) {
       usdAmount = roundToCents(originalAmount / exchangeRate);
     } else if (!hasExplicitOriginal && usdAmount > 0) {
       usdAmount = roundToCents(usdAmount);
-      originalAmount = Math.round(usdAmount * exchangeRate);
+      originalAmount = roundToCents(usdAmount * exchangeRate);
     } else {
       usdAmount = roundToCents(usdAmount);
-      originalAmount = Math.round(originalAmount);
+      originalAmount = roundToCents(originalAmount);
     }
   } else {
     usdAmount = roundToCents(usdAmount);
@@ -719,7 +718,7 @@ function matchCoaAccount(accountLabelOrCode: string): ChartOfAccountItem {
  */
 export function computeTrialBalance(
   entries: LedgerEntry[],
-  options?: { currency?: "USD" | "LBP"; module?: LedgerModule },
+  options?: { currency?: string; module?: LedgerModule },
 ): TrialBalanceResult {
   const accumulator = new Map<
     string,
@@ -815,7 +814,7 @@ export interface PnlStatementMetrics {
  */
 export function computePnlMetrics(
   entries: LedgerEntry[],
-  options?: { currency?: "USD" | "LBP"; module?: LedgerModule; includePending?: boolean },
+  options?: { currency?: string; module?: LedgerModule; includePending?: boolean },
 ): PnlStatementMetrics {
   const deduplicated = deduplicateLedgerEntries(entries);
 
@@ -876,7 +875,7 @@ export type MultiVerticalPnlMatrix = Record<LedgerModule, PnlStatementMetrics> &
  */
 export function computeMultiVerticalPnlMatrix(
   entries: LedgerEntry[],
-  options?: { currency?: "USD" | "LBP"; includePending?: boolean },
+  options?: { currency?: string; includePending?: boolean },
 ): MultiVerticalPnlMatrix {
   const modules: LedgerModule[] = [
     "academy",

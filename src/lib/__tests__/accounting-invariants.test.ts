@@ -14,17 +14,121 @@ import {
 } from "../accounting-coa";
 import { createCoachPayrollDebitEntry, type CoachPayrollRow } from "../payroll";
 import { getGameOfficialFeeEntries, syncGameOfficialFeesToLedger } from "../match-fees";
-import { buildRbaDemoDataset } from "../rba-demo-seed";
 import type { LedgerEntry, SessionItem } from "../data-store";
+
+function buildMultiVerticalLedgerFixture(date: string): LedgerEntry[] {
+  return [
+    {
+      id: "mv-acad-1",
+      date,
+      account: "Academy Tuition",
+      type: "Revenue",
+      amount: 1200,
+      status: "Collected",
+      paymentMethod: "Card",
+      module: "academy",
+    },
+    {
+      id: "mv-acad-2",
+      date,
+      account: "Coach Payroll Expense",
+      type: "Expense",
+      amount: 420,
+      status: "Paid",
+      paymentMethod: "Bank Transfer",
+      module: "academy",
+    },
+    {
+      id: "mv-courts-1",
+      date,
+      account: "Court Rental Income",
+      type: "Revenue",
+      amount: 340,
+      status: "Collected",
+      paymentMethod: "Cash",
+      module: "courts",
+    },
+    {
+      id: "mv-gym-1",
+      date,
+      account: "Gym Memberships & PT",
+      type: "Revenue",
+      amount: 275,
+      status: "Collected",
+      paymentMethod: "Card",
+      module: "gym",
+    },
+    {
+      id: "mv-physio-1",
+      date,
+      account: "Physio & Rehab Services",
+      type: "Revenue",
+      amount: 190,
+      status: "Collected",
+      paymentMethod: "Card",
+      module: "physio",
+    },
+    {
+      id: "mv-pos-1",
+      date,
+      account: "Kiosk POS & Merch Sales",
+      type: "Revenue",
+      amount: 145.5,
+      status: "Collected",
+      paymentMethod: "Cash",
+      module: "pos",
+    },
+    {
+      id: "mv-merch-1",
+      date,
+      account: "Merchandise Revenue",
+      type: "Revenue",
+      amount: 210,
+      status: "Collected",
+      paymentMethod: "Card",
+      module: "merchandise",
+    },
+    {
+      id: "mv-merch-2",
+      date,
+      account: "Merchandise Store COGS",
+      type: "Expense",
+      amount: 92,
+      status: "Paid",
+      paymentMethod: "Bank Transfer",
+      module: "merchandise",
+    },
+    {
+      id: "mv-crm-1",
+      date,
+      account: "Trial Registration Fees",
+      type: "Revenue",
+      amount: 75,
+      status: "Collected",
+      paymentMethod: "Cash",
+      module: "crm",
+    },
+    {
+      id: "mv-gen-1",
+      date,
+      account: "Utilities",
+      type: "Expense",
+      amount: 165,
+      status: "Paid",
+      paymentMethod: "Bank Transfer",
+      module: "general",
+    },
+  ];
+}
 
 describe("Financial Integrity & Double-Entry Accounting Invariants", () => {
   describe("1. Strict Double-Entry Balance (Sum(Debits) === Sum(Credits)) across all module generators", () => {
     const mockCoachPayrollRow: CoachPayrollRow = {
       coachId: "c-invariant-1",
-      coachName: "Coach Tariq Mansour",
-      phone: "+961 70 111 222",
-      email: "tariq@rba.demo",
-      branch: "RBA Main Campus",
+      coachName: "Coach Alex Morgan",
+      phone: "+1 (555) 111-2222",
+      email: "alex@metroathletics.example",
+      branch: "Main Campus",
       level: "FIBA Level 2",
       rate: 55,
       ratePerSession: 55,
@@ -362,16 +466,16 @@ describe("Financial Integrity & Double-Entry Accounting Invariants", () => {
       );
       expect(rowDebitsCents).toBe(rowCreditsCents);
 
-      // Also verify the full 18-entry RBA Demo dataset
-      const rbaDataset = buildRbaDemoDataset("2026-11-15");
-      const rbaTb = computeTrialBalance(rbaDataset.ledger);
-      expect(rbaTb.isBalanced).toBe(true);
-      expect(rbaTb.totalDebits).toBe(rbaTb.totalCredits);
+      // Also verify a full multi-vertical ledger fixture
+      const multiVerticalLedger = buildMultiVerticalLedgerFixture("2026-11-15");
+      const multiVerticalTb = computeTrialBalance(multiVerticalLedger);
+      expect(multiVerticalTb.isBalanced).toBe(true);
+      expect(multiVerticalTb.totalDebits).toBe(multiVerticalTb.totalCredits);
     });
   });
 
   describe("2. Floating-Point Drift Protection", () => {
-    it("eliminates IEEE-754 float precision leaks (0.1 + 0.2, 33.33 * 3, 19.99 * 7, large LBP conversions)", () => {
+    it("eliminates IEEE-754 float precision leaks (0.1 + 0.2, 33.33 * 3, 19.99 * 7, large FX conversions)", () => {
       expect(0.1 + 0.2).not.toBe(0.3); // Baseline JS float hazard
       expect(roundToCents(0.1 + 0.2)).toBe(0.3);
       expect(roundToCents(33.33 * 3)).toBe(99.99);
@@ -411,9 +515,9 @@ describe("Financial Integrity & Double-Entry Accounting Invariants", () => {
           account: "Academy Tuition",
           type: "Revenue",
           amount: 0,
-          originalAmount: 89_500_000, // 89.5M LBP @ 89,500 = $1,000.00 exact
-          currency: "LBP",
-          exchangeRate: 89500,
+          originalAmount: 150_000, // 150,000 JPY @ 150 = $1,000.00 exact
+          currency: "JPY",
+          exchangeRate: 150,
           status: "Collected",
           module: "academy",
         },
@@ -423,9 +527,9 @@ describe("Financial Integrity & Double-Entry Accounting Invariants", () => {
           account: "Kiosk POS & Merch Sales",
           type: "Revenue",
           amount: 0,
-          originalAmount: 2_983_333, // 2,983,333 / 89,500 = 33.3333296... -> $33.33
-          currency: "LBP",
-          exchangeRate: 89500,
+          originalAmount: 5_000, // 5,000 / 150 = 33.3333... -> $33.33
+          currency: "JPY",
+          exchangeRate: 150,
           status: "Collected",
           module: "pos",
         },
@@ -466,7 +570,7 @@ describe("Financial Integrity & Double-Entry Accounting Invariants", () => {
     });
   });
 
-  describe("3. Multi-Currency Separation (USD vs. LBP)", () => {
+  describe("3. Multi-Currency Separation (USD vs. JPY)", () => {
     const mixedCurrencyLedger: LedgerEntry[] = [
       {
         id: "fx-usd-1",
@@ -491,39 +595,39 @@ describe("Financial Integrity & Double-Entry Accounting Invariants", () => {
         module: "academy",
       },
       {
-        id: "fx-lbp-1",
+        id: "fx-jpy-1",
         date: "2026-11-10",
         account: "Kiosk POS & Merch Sales",
         type: "Revenue",
-        amount: 8_950_000, // Legacy caller passing raw LBP in amount when originalAmount===amount
-        originalAmount: 8_950_000, // 8,950,000 LBP @ 89,500 = $100.00 USD
-        currency: "LBP",
-        exchangeRate: 89500,
+        amount: 15_000, // Legacy caller passing raw JPY in amount when originalAmount===amount
+        originalAmount: 15_000, // 15,000 JPY @ 150 = $100.00 USD
+        currency: "JPY",
+        exchangeRate: 150,
         status: "Collected",
         paymentMethod: "Cash",
         module: "pos",
       },
       {
-        id: "fx-lbp-2",
+        id: "fx-jpy-2",
         date: "2026-11-10",
         account: "Utilities",
         type: "Expense",
         amount: 0,
-        originalAmount: 4_475_000, // 4,475,000 LBP @ 89,500 = $50.00 USD
-        currency: "LBP",
-        exchangeRate: 89500,
+        originalAmount: 7_500, // 7,500 JPY @ 150 = $50.00 USD
+        currency: "JPY",
+        exchangeRate: 150,
         status: "Paid",
         paymentMethod: "Cash",
         module: "general",
       },
     ];
 
-    it("never sums raw LBP figures directly into USD amounts and routes cash to separate COA drawers (1010 vs 1015)", () => {
-      const normLbpRev = normalizeDoubleEntryLedger(mixedCurrencyLedger[2]!);
-      expect(normLbpRev.currency).toBe("LBP");
-      expect(normLbpRev.originalAmount).toBe(8_950_000);
-      expect(normLbpRev.amount).toBe(100); // Converted to $100.00 USD, never $8,950,000
-      expect(normLbpRev.debitAccount).toBe("1015 · Cash Drawer (LBP — USD Equiv.)");
+    it("never sums raw secondary currency figures directly into USD amounts and routes cash to separate COA drawers (1010 vs 1015)", () => {
+      const normJpyRev = normalizeDoubleEntryLedger(mixedCurrencyLedger[2]!);
+      expect(normJpyRev.currency).toBe("JPY");
+      expect(normJpyRev.originalAmount).toBe(15_000);
+      expect(normJpyRev.amount).toBe(100); // Converted to $100.00 USD, never $15,000
+      expect(normJpyRev.debitAccount).toBe("1015 · Cash Drawer (Secondary Currency)");
 
       const normUsdRev = normalizeDoubleEntryLedger(mixedCurrencyLedger[0]!);
       expect(normUsdRev.currency).toBe("USD");
@@ -534,41 +638,41 @@ describe("Financial Integrity & Double-Entry Accounting Invariants", () => {
       expect(fullTb.isBalanced).toBe(true);
 
       const usdCashDrawer = fullTb.rows.find((r) => r.code === "1010")!;
-      const lbpCashDrawer = fullTb.rows.find((r) => r.code === "1015")!;
+      const secondaryCashDrawer = fullTb.rows.find((r) => r.code === "1015")!;
       expect(usdCashDrawer.debitTotal).toBe(200);
       expect(usdCashDrawer.creditTotal).toBe(80);
       expect(usdCashDrawer.netBalance).toBe(120);
 
-      expect(lbpCashDrawer.debitTotal).toBe(100);
-      expect(lbpCashDrawer.creditTotal).toBe(50);
-      expect(lbpCashDrawer.netBalance).toBe(50);
+      expect(secondaryCashDrawer.debitTotal).toBe(100);
+      expect(secondaryCashDrawer.creditTotal).toBe(50);
+      expect(secondaryCashDrawer.netBalance).toBe(50);
     });
 
     it("keeps currency-filtered Trial Balance and P&L statements strictly isolated and balanced", () => {
       const usdTb = computeTrialBalance(mixedCurrencyLedger, { currency: "USD" });
-      const lbpTb = computeTrialBalance(mixedCurrencyLedger, { currency: "LBP" });
+      const jpyTb = computeTrialBalance(mixedCurrencyLedger, { currency: "JPY" });
 
       expect(usdTb.isBalanced).toBe(true);
       expect(usdTb.totalDebits).toBe(280); // 200 + 80
       expect(usdTb.rows.find((r) => r.code === "1015")!.entryCount).toBe(0);
 
-      expect(lbpTb.isBalanced).toBe(true);
-      expect(lbpTb.totalDebits).toBe(150); // 100 + 50
-      expect(lbpTb.rows.find((r) => r.code === "1010")!.entryCount).toBe(0);
+      expect(jpyTb.isBalanced).toBe(true);
+      expect(jpyTb.totalDebits).toBe(150); // 100 + 50
+      expect(jpyTb.rows.find((r) => r.code === "1010")!.entryCount).toBe(0);
 
       const usdPnl = computePnlMetrics(mixedCurrencyLedger, { currency: "USD" });
-      const lbpPnl = computePnlMetrics(mixedCurrencyLedger, { currency: "LBP" });
+      const jpyPnl = computePnlMetrics(mixedCurrencyLedger, { currency: "JPY" });
       const consolidatedPnl = computePnlMetrics(mixedCurrencyLedger);
 
       expect(usdPnl.grossRevenue).toBe(200);
       expect(usdPnl.directCogs).toBe(80);
       expect(usdPnl.netOperatingIncome).toBe(120);
 
-      expect(lbpPnl.grossRevenue).toBe(100);
-      expect(lbpPnl.operatingExpenses).toBe(50);
-      expect(lbpPnl.netOperatingIncome).toBe(50);
+      expect(jpyPnl.grossRevenue).toBe(100);
+      expect(jpyPnl.operatingExpenses).toBe(50);
+      expect(jpyPnl.netOperatingIncome).toBe(50);
 
-      expect(roundToCents(usdPnl.netOperatingIncome + lbpPnl.netOperatingIncome)).toBe(
+      expect(roundToCents(usdPnl.netOperatingIncome + jpyPnl.netOperatingIncome)).toBe(
         consolidatedPnl.netOperatingIncome,
       );
     });
@@ -576,10 +680,10 @@ describe("Financial Integrity & Double-Entry Accounting Invariants", () => {
 
   describe("4. Module Tagging & Multi-Vertical P&L Matrix Integrity", () => {
     it("tags every entry with a valid module and guarantees Sum(Per-Module P&L) === Consolidated P&L with zero orphaned entries", () => {
-      const dataset = buildRbaDemoDataset("2026-11-15");
+      const fixtureLedger = buildMultiVerticalLedgerFixture("2026-11-15");
       // Include an untagged legacy entry to ensure inferLedgerModule assigns it to "general" so nothing slips through
       const ledgerWithLegacyUntagged: LedgerEntry[] = [
-        ...dataset.ledger,
+        ...fixtureLedger,
         {
           id: "legacy-untagged-1",
           date: "2026-11-15",

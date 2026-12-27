@@ -190,15 +190,15 @@ describe("multi-team player assignment & search helpers", () => {
   it("searches players by first name, last name, full name, or phone ignoring formatting", () => {
     const player = {
       name: "Karim Al-Mansour",
-      phone: "+961 70-123 456",
-      parentPhone: "(03) 987-654",
+      phone: "+1 (555) 123-4567",
+      parentPhone: "(555) 987-6543",
     };
 
     expect(matchesPlayerSearchQuery(player, "Karim")).toBe(true);
     expect(matchesPlayerSearchQuery(player, "mansour")).toBe(true);
     expect(matchesPlayerSearchQuery(player, "karim al")).toBe(true);
-    expect(matchesPlayerSearchQuery(player, "70123456")).toBe(true);
-    expect(matchesPlayerSearchQuery(player, "03-987-654")).toBe(true);
+    expect(matchesPlayerSearchQuery(player, "5551234567")).toBe(true);
+    expect(matchesPlayerSearchQuery(player, "555-987-6543")).toBe(true);
     expect(matchesPlayerSearchQuery(player, "999999")).toBe(false);
     expect(matchesPlayerSearchQuery(player, "Ziad")).toBe(false);
   });

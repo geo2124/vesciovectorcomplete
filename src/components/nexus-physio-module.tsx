@@ -136,8 +136,8 @@ export const NexusPhysioModule: React.FC<NexusPhysioModuleProps> = ({
             name: b.leadPhysiotherapist || "Dr. Rami Khoury (DPT)",
             title: "Lead Sports Physiotherapist (DPT, CSCS)",
             specialty: "ACL / Knee Rehab, Manual Therapy & Biomechanical RTP",
-            phone: "+961 70 412 889",
-            email: "rami.khoury@vescionexus.com",
+            phone: "+1 (555) 412-8890",
+            email: "lead.physio@vescionexus.com",
             branch: b.name,
             workingDays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
             workingHoursStart: "08:00",
@@ -146,7 +146,7 @@ export const NexusPhysioModule: React.FC<NexusPhysioModuleProps> = ({
             payoutModel: "Percentage Commission",
             commissionPct: 45,
             status: "Active",
-            licenseNumber: "PT-LB-9941",
+            licenseNumber: "PT-9941",
             createdAt: "2026-01-01T08:00:00.000Z",
           },
           {
@@ -154,8 +154,8 @@ export const NexusPhysioModule: React.FC<NexusPhysioModuleProps> = ({
             name: "Dr. Maya Nassar (MD, Sports Med)",
             title: "Sports Medicine & Dry Needling Specialist",
             specialty: "Shoulder / Rotator Cuff, Spine & Electrotherapy",
-            phone: "+961 71 883 210",
-            email: "maya.nassar@vescionexus.com",
+            phone: "+1 (555) 883-2100",
+            email: "sports.med@vescionexus.com",
             branch: b.name,
             workingDays: ["Mon", "Tue", "Wed", "Thu", "Fri"],
             workingHoursStart: "09:00",
@@ -3200,7 +3200,7 @@ export const NexusPhysioModule: React.FC<NexusPhysioModuleProps> = ({
                 <Input
                   value={intakeForm.phone}
                   onChange={(e) => setIntakeForm((f) => ({ ...f, phone: e.target.value }))}
-                  placeholder="+961 70 000 000"
+                  placeholder="+1 (555) 000-0000"
                 />
               </Field>
 
@@ -3251,7 +3251,7 @@ export const NexusPhysioModule: React.FC<NexusPhysioModuleProps> = ({
                       emergencyContactPhone: e.target.value,
                     }))
                   }
-                  placeholder="+961 ..."
+                  placeholder="+1 (555) ..."
                 />
               </Field>
 
@@ -3445,7 +3445,7 @@ export const NexusPhysioModule: React.FC<NexusPhysioModuleProps> = ({
                           insuranceProvider: e.target.value,
                         }))
                       }
-                      placeholder="e.g., MedGulf / Allianz / Bankers"
+                      placeholder="e.g., Sports Accident Plan / Private Health Insurance"
                     />
                   </Field>
                   <Field label="Policy #">

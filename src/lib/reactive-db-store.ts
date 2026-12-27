@@ -1,5 +1,6 @@
 import type { DB } from "./data-store";
 import type { QueryClient } from "@tanstack/react-query";
+import { isDemoMode } from "./demo-config";
 
 export type SliceKey = keyof DB | "ALL";
 export type Listener = () => void;
@@ -20,12 +21,12 @@ export class ReactiveDBStore {
   }
 
   private getCacheKey(tenantId?: string | null): string {
-    return `vv_cache_${tenantId || this.activeTenantId || "donbosco"}`;
+    return `vv_cache_${tenantId || this.activeTenantId || "unassigned"}`;
   }
 
   private loadFromLocalCache(tenantId: string): DB {
     const base = this.emptyFactory();
-    if (typeof window === "undefined") return base;
+    if (isDemoMode() || typeof window === "undefined") return base;
     try {
       const raw = window.localStorage.getItem(this.getCacheKey(tenantId));
       if (!raw) return base;
@@ -46,7 +47,7 @@ export class ReactiveDBStore {
   }
 
   private saveToLocalCache() {
-    if (typeof window === "undefined" || !this.activeTenantId) return;
+    if (isDemoMode() || typeof window === "undefined" || !this.activeTenantId) return;
     try {
       window.localStorage.setItem(this.getCacheKey(this.activeTenantId), JSON.stringify(this.db));
     } catch {
@@ -57,10 +58,10 @@ export class ReactiveDBStore {
   public clearLocalCache(tenantId?: string) {
     if (typeof window === "undefined") return;
     try {
-      const target = tenantId || this.activeTenantId || "donbosco";
+      const target = tenantId || this.activeTenantId;
+      if (!target) return;
       window.localStorage.removeItem(this.getCacheKey(target));
       window.localStorage.removeItem(`vv_cache_${target}`);
-      window.localStorage.removeItem("vv_cache_donbosco");
     } catch {
       // Ignore
     }
@@ -151,7 +152,9 @@ export class ReactiveDBStore {
   }
 
   public hydrateFromLocalCache(tenantId?: string) {
-    const targetTenant = tenantId || this.activeTenantId || "donbosco";
+    if (isDemoMode()) return;
+    const targetTenant = tenantId || this.activeTenantId || "";
+    if (!targetTenant) return;
     if (!this.clientCacheHydrated || this.activeTenantId !== targetTenant) {
       this.clientCacheHydrated = true;
       this.activeTenantId = targetTenant;

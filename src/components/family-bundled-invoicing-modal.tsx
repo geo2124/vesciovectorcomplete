@@ -751,7 +751,7 @@ export function FamilyBundledInvoicingModal({
                 <Select
                   value={familyPaymentMethod}
                   onChange={setFamilyPaymentMethod}
-                  options={["Cash", "Whish Money", "OMT", "Bank Transfer", "Check"]}
+                  options={["Card", "Bank Transfer", "Cash", "Online Payment"]}
                 />
               </Field>
             </div>

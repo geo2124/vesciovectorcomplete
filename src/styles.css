@@ -6,8 +6,9 @@
 
 /*
  * Vescio Vector design system — "Courtside Kinetic".
- * Dark operational surfaces (ink) + a single hot court-orange accent.
- * All colours are oklch tokens. Never hardcode colours in components.
+ * Workspace dark/light tokens, typography, and surface resets are strictly scoped
+ * inside `.vv-app` so public marketing routes (`/`, `/pricing`, `/login`) can mount
+ * independent themes (e.g., Manus landing pages) with zero `:root` CSS collisions.
  */
 
 @theme {
@@ -20,11 +21,6 @@
     "Space Grotesk", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
-/*
- * Brand palette is driven by the Vescio Vector mark: teal on deep ink.
- * Every surface/accent token is a runtime variable so the whole system
- * flips between the dark and light themes with one class on <html>.
- */
 @theme inline {
   --color-ink-950: var(--ink-950);
   --color-ink-900: var(--ink-900);
@@ -71,8 +67,8 @@
   --color-ring: var(--ring);
 }
 
-/* Dark theme (default) — deep navy ink with the logo's teal as the accent. */
-:root {
+/* Scoped workspace theme (dark default) — deep navy ink with teal accent. */
+.vv-app {
   --ink-950: oklch(0.175 0.017 220);
   --ink-900: oklch(0.228 0.019 218);
   --ink-850: oklch(0.256 0.021 216);
@@ -111,10 +107,18 @@
   --border: var(--ink-800);
   --input: var(--ink-800);
   --ring: var(--court-500);
+
+  background-color: var(--color-ink-950);
+  color: var(--color-ink-100);
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  scrollbar-color: var(--color-ink-700) transparent;
+  color-scheme: dark;
 }
 
-/* Light theme — the ink scale inverts, teal deepens for contrast on paper. */
-.light {
+/* Scoped workspace light theme — activates when html.light or .vv-app.light is set. */
+.light .vv-app,
+.vv-app.light {
   --ink-950: oklch(0.975 0.004 206);
   --ink-900: oklch(1 0 0);
   --ink-850: oklch(0.958 0.006 206);
@@ -135,6 +139,8 @@
 
   --primary-foreground: oklch(0.99 0.003 206);
   --destructive-foreground: oklch(0.99 0.003 206);
+
+  color-scheme: light;
 }
 
 @utility tick-diag {
@@ -160,23 +166,111 @@
 }
 
 @layer base {
-  * {
+  .vv-app *,
+  .vv-app *::before,
+  .vv-app *::after {
     border-color: var(--color-border);
   }
 
-  html {
+  .vv-app * {
     scrollbar-color: var(--color-ink-700) transparent;
-  }
-
-  body {
-    background-color: var(--color-ink-950);
-    color: var(--color-ink-100);
-    font-family: var(--font-ui);
-    -webkit-font-smoothing: antialiased;
   }
 }
 
 /* Interface customisation: the court texture can be switched off in settings. */
-html[data-texture="off"] .tick-diag {
+.vv-app[data-texture="off"] .tick-diag,
+html[data-texture="off"] .vv-app .tick-diag {
   background-image: none;
+}
+
+/*
+ * Strictly scoped Public Zone helpers ("Vescio Command Court").
+ * Zero global :root, body, table, heading, or input overrides — .vv-app remains isolated.
+ */
+.vv-public {
+  font-family: "Manrope", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background-color: #09161c;
+  color: #e9f1f3;
+  -webkit-font-smoothing: antialiased;
+  color-scheme: dark;
+}
+
+.vv-public .vv-public-display {
+  font-family: "Space Grotesk", "Manrope", system-ui, -apple-system, sans-serif;
+}
+
+.vv-public .vv-public-mono {
+  font-family: "DM Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.vv-public .vv-public-hero-glow {
+  background:
+    radial-gradient(ellipse at 65% 32%, rgba(53, 212, 198, 0.16), transparent 44%),
+    radial-gradient(ellipse at 82% 8%, rgba(27, 71, 92, 0.28), transparent 38%),
+    repeating-linear-gradient(
+      135deg,
+      rgba(152, 213, 215, 0.022) 0 1px,
+      transparent 1px 13px
+    );
+}
+
+.vv-public .vv-public-hatch {
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgba(175, 220, 223, 0.028) 0 1px,
+    transparent 1px 12px
+  );
+}
+
+.vv-public .vv-public-story-glow {
+  background:
+    radial-gradient(ellipse at 78% 28%, rgba(20, 133, 129, 0.18), transparent 40%),
+    linear-gradient(125deg, #06141a 0%, #0c222a 60%, #09191f 100%);
+}
+
+.vv-public .vv-public-cta-glow {
+  background: radial-gradient(ellipse at 50% -15%, #17615e 0%, #103e43 34%, #091c23 76%);
+}
+
+@keyframes vv-public-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.vv-public .vv-public-slide-progress {
+  transform-origin: left center;
+  animation: vv-public-progress 7s linear forwards;
+  box-shadow: 0 0 12px rgba(53, 212, 198, 0.72);
+}
+
+.vv-public .vv-public-slide-progress-paused {
+  animation-play-state: paused;
+}
+
+@keyframes vv-public-stage-fade {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.vv-public .vv-public-stage-enter {
+  animation: vv-public-stage-fade 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vv-public *,
+  .vv-public *::before,
+  .vv-public *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }

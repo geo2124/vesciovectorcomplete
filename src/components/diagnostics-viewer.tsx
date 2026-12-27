@@ -195,7 +195,7 @@ export function DiagnosticsErrorLogsViewer({ tenantId }: { tenantId?: string }) 
         <Stat
           label="User Reported Issues"
           value={String(userReportedCount)}
-          note="manual reports to geogo3@gmail.com"
+          note="manual issue reports"
         />
         <Stat
           label="Firestore & Tx Errors"

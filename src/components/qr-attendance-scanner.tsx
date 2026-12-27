@@ -770,7 +770,7 @@ export function QrAttendanceScanner({
             <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-bad/30">
               <div className="flex items-center gap-2">
                 <Link
-                  to="/players"
+                  to="/app/players"
                   search={{ playerId: blockedPlayerDialog.player.id } as never}
                   onClick={() => {
                     stopCamera();
@@ -900,7 +900,7 @@ export function QrAttendanceScanner({
               {lastScanEvent.player && (
                 <>
                   <Link
-                    to="/players"
+                    to="/app/players"
                     search={{ playerId: lastScanEvent.player.id } as never}
                     onClick={() => {
                       stopCamera();
@@ -912,7 +912,7 @@ export function QrAttendanceScanner({
                     <span>Player Profile ↗</span>
                   </Link>
                   <Link
-                    to="/sessions"
+                    to="/app/sessions"
                     search={{ scanPlayerId: lastScanEvent.player.id } as never}
                     onClick={() => {
                       stopCamera();
@@ -1055,7 +1055,7 @@ export function QrAttendanceScanner({
                       <div className="flex items-center gap-2 shrink-0">
                         {scan.player && (
                           <Link
-                            to="/players"
+                            to="/app/players"
                             search={{ playerId: scan.player.id } as never}
                             onClick={() => {
                               stopCamera();
@@ -1139,7 +1139,7 @@ export function QrAttendanceScanner({
                                 {player.name}
                               </span>
                               <Link
-                                to="/players"
+                                to="/app/players"
                                 search={{ playerId: player.id } as never}
                                 onClick={() => {
                                   stopCamera();

@@ -1,4 +1,4 @@
-import type { Appearance } from "@/lib/appearance";
+import type { Appearance } from "@/lib/appearance-config";
 import type {
   ResourceFolder,
   ResourceItem,
@@ -6,7 +6,7 @@ import type {
   MasterDrill,
   DrillCategory,
 } from "./mock-data";
-import { defaultAppearance, normalizeAppearance } from "@/lib/appearance";
+import { defaultAppearance, normalizeAppearance } from "@/lib/appearance-config";
 import {
   createContext,
   useCallback,
@@ -39,6 +39,36 @@ import {
   initGlobalErrorTelemetry,
   setErrorLoggerUserContext,
 } from "./error-logger";
+import {
+  normalizeCurrency,
+  normalizePlanTier,
+  normalizeSubscriptionStatus,
+  resolveTenantLimits,
+  stripProtectedTenantFields,
+  type PlanTier,
+  type ResolvedTenantSaasState,
+  type SubscriptionStatus,
+  type TrialEndsAtValue,
+} from "./saas-tenant";
+export {
+  DEFAULT_CURRENCY,
+  DEFAULT_PAYMENT_METHODS,
+  DEFAULT_SUPPORTED_CURRENCIES,
+  PROTECTED_TENANT_BILLING_FIELDS,
+  formatPlanTierLabel,
+  formatSubscriptionStatusLabel,
+  formatTrialEndsAt,
+  normalizeCurrency,
+  normalizePlanTier,
+  normalizeSubscriptionStatus,
+  resolveTenantLimits,
+  stripProtectedTenantFields,
+  type CanonicalTenantSaasFields,
+  type PlanTier,
+  type ResolvedTenantSaasState,
+  type SubscriptionStatus,
+  type TrialEndsAtValue,
+} from "./saas-tenant";
 import {
   syncToFirestore,
   atomicSetItem,
@@ -74,6 +104,8 @@ import {
   isTenantAdminRoleOrEmail,
   isE2EBypassEnabled,
 } from "./auth";
+import { isDemoMode } from "./demo-config";
+import { createInitialDemoState, DEMO_ACADEMY_ID } from "./demo-dataset";
 import { getTenantSlug } from "./utils";
 import { toast } from "sonner";
 import { calculatePlayerMonthlyFee } from "./payments";
@@ -100,9 +132,7 @@ import {
   DEFAULT_PRINTING_OPTIONS,
   DEFAULT_CRM_SETTINGS,
   DEFAULT_POS_CATALOG,
-  MASTER_OWNER_EMAIL,
   DEFAULT_PROTECTED_SUPER_ADMIN_EMAILS,
-  isMasterOwner,
   getStoredProtectedSuperAdminEmails,
   isProtectedSuperAdminEmail,
 } from "@/lib/mock-data";
@@ -154,9 +184,7 @@ export {
   DEFAULT_POS_CATALOG,
   DEFAULT_GYM_PACKAGES,
   DEFAULT_PHYSIO_PACKAGES,
-  MASTER_OWNER_EMAIL,
   DEFAULT_PROTECTED_SUPER_ADMIN_EMAILS,
-  isMasterOwner,
   getStoredProtectedSuperAdminEmails,
   isProtectedSuperAdminEmail,
 } from "./mock-data";
@@ -255,7 +283,7 @@ export type LedgerEntry = {
   module?: "academy" | "courts" | "gym" | "physio" | "pos" | "merchandise" | "crm" | "general";
   debitAccount?: string;
   creditAccount?: string;
-  currency?: "USD" | "LBP";
+  currency?: string;
   originalAmount?: number;
   exchangeRate?: number;
 };
@@ -401,7 +429,7 @@ export const defaultRoleDefinitions: RoleDefinition[] = [
     id: "role-super-admin",
     name: "Super Admin",
     description:
-      "Complete unrestricted access across all academy modules and branches (excluding client console, which is strictly exclusive to master owner geogo3@gmail.com)",
+      "Complete unrestricted access across all academy modules and branches (excluding platform client console, which requires platform admin claims)",
     scope: "All branches",
     defaultBranchScope: "All branches",
     isSystem: true,
@@ -584,12 +612,20 @@ export type Plan = {
 };
 
 export type Academy = {
+  academyId?: string;
   name: string;
   tagline?: string;
   hq?: string;
   url: string;
   plan: string;
+  planTier: PlanTier;
+  subscriptionStatus: SubscriptionStatus;
+  trialEndsAt: TrialEndsAtValue;
   renews: string;
+  maxAthletes: number;
+  maxBranches: number;
+  activeAthletesCount: number;
+  activeBranchesCount: number;
   playersLimit: number;
   playersUsed?: number;
   branchesLimit: number;
@@ -677,7 +713,7 @@ export function getPlayerMonthlyPresentCount(
   return count;
 }
 
-export type { Appearance } from "@/lib/appearance";
+export type { Appearance } from "@/lib/appearance-config";
 
 export type WhatsAppGroupCategory =
   "Games" | "Sessions" | "General" | "Coaches" | "Parents" | "Emergency";
@@ -2380,13 +2416,8 @@ export function getStoredUsers(): UserAccount[] {
     if (stored) {
       const parsed = JSON.parse(stored);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        const cleaned = parsed.map((u: UserAccount) =>
-          u.email?.toLowerCase() === "geogo3@gmail.com" && (u.name === "Georges Matta" || !u.name)
-            ? { ...u, name: "Georges Khoury" }
-            : u,
-        );
-        const ids = new Set(cleaned.map((u: UserAccount) => u.id));
-        return [...cleaned, ...seedUsers.filter((u) => !ids.has(u.id))];
+        const ids = new Set(parsed.map((u: UserAccount) => u.id));
+        return [...parsed, ...seedUsers.filter((u) => !ids.has(u.id))];
       }
     }
   } catch {
@@ -2469,7 +2500,14 @@ export const emptyDB = (): DB => ({
     name: seedAcademy.name || "Vescio Vector Academy",
     url: seedAcademy.url || "vesciovector.com",
     plan: seedAcademy.plan || "Pro",
+    planTier: "pro",
+    subscriptionStatus: "active",
+    trialEndsAt: null,
     renews: seedAcademy.renews || "Annual",
+    maxAthletes: 400,
+    maxBranches: 10,
+    activeAthletesCount: 0,
+    activeBranchesCount: 0,
     playersLimit: 400,
     branchesLimit: 10,
     storageUsed: 0,
@@ -2691,6 +2729,8 @@ export type Ctx = {
   db: DB;
   ready: boolean;
   tenantId: string;
+  isWorkspaceSuspended: boolean;
+  tenantSaas: ResolvedTenantSaasState;
   ensureCollection: (key: keyof DB) => void;
   update: (fn: (draft: DB) => DB) => void;
   // Granular atomic Firestore mutations (setDoc / updateDoc / deleteDoc per item):
@@ -2751,6 +2791,7 @@ export type Ctx = {
   runCrmAutoChurnCheck: (options?: { silent?: boolean }) => Promise<number>;
   setPlayerIdleForRenewal: (playerId?: string, idleDate?: string) => Promise<number>;
   resetDemo: () => void;
+  resetDemoState: () => void;
   clearData: () => void;
   loadDemo: () => void;
   resetWorkspaceData: () => Promise<void>;
@@ -3600,6 +3641,7 @@ function isAuthorizedFirebaseUserForTenant(
 }
 
 async function ensureAuthForWrite(): Promise<boolean> {
+  if (isDemoMode()) return true;
   const activeTenant = getTenantSlug();
   if (isAuthorizedFirebaseUserForTenant(auth?.currentUser, activeTenant)) return true;
   if (isE2EBypassEnabled()) return false;
@@ -3637,6 +3679,7 @@ async function ensureAuthForWrite(): Promise<boolean> {
  * emissions when incoming snapshots are structurally identical to the active store slice.
  */
 export function ensureCollectionSubscribed(key: keyof DB, tenantId: string) {
+  if (isDemoMode()) return;
   if (!tenantId) return;
   if (!isAuthorizedFirebaseUserForTenant(auth?.currentUser, tenantId)) return;
 
@@ -3825,47 +3868,9 @@ export function ensureCollectionSubscribed(key: keyof DB, tenantId: string) {
           delete (cleanUser as Record<string, unknown>).passwordHash;
           return cleanUser;
         });
-        const { isAdmin } = resolveEffectiveUserAccess();
-        if (isAdmin) {
-          const usernameMap: Record<string, string> = {};
-          for (const u of items as UserAccount[]) {
-            const emailLower = u.email?.trim().toLowerCase();
-            if (emailLower && u.active !== false) {
-              const unameLower = (u.username || emailLower.split("@")[0] || "")
-                .trim()
-                .toLowerCase();
-              if (unameLower) {
-                usernameMap[unameLower] = emailLower;
-              }
-              const emailPrefix = emailLower.split("@")[0]?.trim().toLowerCase();
-              if (emailPrefix && !usernameMap[emailPrefix]) {
-                usernameMap[emailPrefix] = emailLower;
-              }
-            }
-          }
-          if (Object.keys(usernameMap).length > 0) {
-            const serializedMap = JSON.stringify(usernameMap);
-            if (lastSyncedUsernameMapByTenant.get(tenantId) !== serializedMap) {
-              lastSyncedUsernameMapByTenant.set(tenantId, serializedMap);
-              setDoc(
-                doc(firestore, "tenants", tenantId, "public", "auth_lookup"),
-                { usernameMap },
-                { merge: true },
-              ).catch(() => {});
-            }
-          }
-        }
       }
-
       const prevSlice = dbStore.getSlice(key);
-      const preserveRbaSeededSlice =
-        tenantId === "rba-demo" &&
-        snapshot.empty &&
-        typeof window !== "undefined" &&
-        window.localStorage.getItem("vv_rba_demo_seeded") === "true" &&
-        Array.isArray(prevSlice) &&
-        prevSlice.length > 0;
-      if (!preserveRbaSeededSlice && !isSliceStructurallyEqual(prevSlice, items)) {
+      if (!isSliceStructurallyEqual(prevSlice, items)) {
         dbStore.setSlice(key, items as unknown as DB[typeof key]);
       }
     },
@@ -3943,28 +3948,24 @@ export const CORE_PRELOAD_COLLECTIONS: Array<CollectionKey | "attendance"> = [
 ];
 
 export function DataProvider({ children }: { children: ReactNode }) {
-  const { user, passwordUser, loading: authLoading } = useAuth();
+  const demoActive = isDemoMode();
+  const {
+    user,
+    passwordUser,
+    tenantId: authTenantId,
+    isPlatformAdmin,
+    loading: authLoading,
+  } = useAuth();
   const queryClient = useQueryClient();
-  const [ready, setReady] = useState(false);
-  const [, setTenantChangeTick] = useState(0);
+  const [ready, setReady] = useState(() => demoActive);
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const onTenantChange = () => {
-      const nextSlug = getTenantSlug() || "donbosco";
-      dbStore.hydrateFromLocalCache(nextSlug);
-      setTenantChangeTick((t) => t + 1);
-    };
-    window.addEventListener("vv:rba-demo-tenant-change", onTenantChange);
-    return () => window.removeEventListener("vv:rba-demo-tenant-change", onTenantChange);
-  }, []);
-
-  const tenantId = getTenantSlug() || "donbosco";
-  const authUid = user?.uid || auth?.currentUser?.uid || null;
-  const isAllowedAnon = tenantId === "rba-demo";
-  const isAuthenticated =
-    !authLoading &&
-    Boolean(authUid && (!user?.isAnonymous || isAllowedAnon) && (user || passwordUser));
+  const tenantId = demoActive ? DEMO_ACADEMY_ID : authTenantId || getTenantSlug();
+  const authUid = demoActive
+    ? passwordUser?.id || "demo-user-admin"
+    : user?.uid || auth?.currentUser?.uid || null;
+  const isAuthenticated = demoActive
+    ? true
+    : !authLoading && Boolean(tenantId && authUid && !user?.isAnonymous && (user || passwordUser));
 
   const activeEmail = (user?.email || passwordUser?.email || auth?.currentUser?.email || "")
     .trim()
@@ -3981,15 +3982,25 @@ export function DataProvider({ children }: { children: ReactNode }) {
     permissions: activePerms || null,
   });
 
-  // Synchronously align active tenant before child renders/effects subscribe to collections
-  // so parent useEffect never wipes child useCollection subscriptions via resetTenant().
-  if (tenantId && dbStore.getActiveTenant() !== tenantId) {
+  // Synchronously seed ephemeral in-memory demo dataset on first mount when VITE_APP_MODE=demo
+  if (demoActive && dbStore.getActiveTenant() !== DEMO_ACADEMY_ID) {
+    dbStore.resetTenant(DEMO_ACADEMY_ID);
+    const initialDemo = createInitialDemoState();
+    initialDemo.customRoles = defaultRoleDefinitions;
+    dbStore.setWholeDB(initialDemo);
+    for (const key of Object.keys(initialDemo) as (keyof DB)[]) {
+      dbStore.markHydrated(key);
+    }
+  } else if (!demoActive && tenantId && dbStore.getActiveTenant() !== tenantId) {
+    // Synchronously align active tenant before child renders/effects subscribe to collections
+    // so parent useEffect never wipes child useCollection subscriptions via resetTenant().
     dbStore.resetTenant(tenantId);
   }
 
   // Synchronously pre-subscribe allowed core collections on the client ONLY after Firebase Auth has
   // finished restoring auth.currentUser so listeners never fail with pre-auth permission-denied.
   if (
+    !demoActive &&
     typeof window !== "undefined" &&
     isAuthenticated &&
     isAuthorizedFirebaseUserForTenant(auth?.currentUser, tenantId) &&
@@ -4004,24 +4015,28 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   // Bind queryClient to reactive store for cache sync & initialize global error flight recorder
   useEffect(() => {
+    if (demoActive) {
+      dbStore.setQueryClient(queryClient);
+      return () => {
+        dbStore.setQueryClient(null);
+      };
+    }
     dbStore.hydrateFromLocalCache(tenantId);
-    if (tenantId !== "rba-demo") {
-      for (const restrictedKey of SENSITIVE_ROLE_GATED_COLLECTIONS) {
-        if (!canUserAccessCollection(restrictedKey)) {
-          if (dbStore.isSubscribed(restrictedKey)) {
-            dbStore.unregisterSubscription(restrictedKey);
-          }
-          dbStore.setSlice(restrictedKey, [] as unknown as DB[typeof restrictedKey]);
+    for (const restrictedKey of SENSITIVE_ROLE_GATED_COLLECTIONS) {
+      if (!canUserAccessCollection(restrictedKey)) {
+        if (dbStore.isSubscribed(restrictedKey)) {
+          dbStore.unregisterSubscription(restrictedKey);
         }
+        dbStore.setSlice(restrictedKey, [] as unknown as DB[typeof restrictedKey]);
       }
-      if (canUserAccessCollection("staff") && !canUserViewStaffSalary()) {
-        const currentStaff = (dbStore.getSlice("staff") as Staff[]) || [];
-        if (currentStaff.some((s) => Boolean(s.salary))) {
-          dbStore.setSlice(
-            "staff",
-            currentStaff.map((s) => ({ ...s, salary: 0 })),
-          );
-        }
+    }
+    if (canUserAccessCollection("staff") && !canUserViewStaffSalary()) {
+      const currentStaff = (dbStore.getSlice("staff") as Staff[]) || [];
+      if (currentStaff.some((s) => Boolean(s.salary))) {
+        dbStore.setSlice(
+          "staff",
+          currentStaff.map((s) => ({ ...s, salary: 0 })),
+        );
       }
     }
     initGlobalErrorTelemetry();
@@ -4029,7 +4044,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     return () => {
       dbStore.setQueryClient(null);
     };
-  }, [queryClient, tenantId]);
+  }, [demoActive, queryClient, tenantId]);
 
   useEffect(() => {
     const activeBranch = passwordUser?.branch || "";
@@ -4041,7 +4056,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     });
 
     // Enforce role-gating on sensitive collections whenever signed-in user role or permissions change
-    if (tenantId !== "rba-demo") {
+    // (skip destructive in-memory slice clearing in ephemeral demo mode so instant role switching preserves dataset)
+    if (!demoActive) {
       for (const restrictedKey of SENSITIVE_ROLE_GATED_COLLECTIONS) {
         if (!isAuthenticated || !canUserAccessCollection(restrictedKey)) {
           if (dbStore.isSubscribed(restrictedKey)) {
@@ -4071,7 +4087,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
         }
       }
     }
-  }, [tenantId, isAuthenticated, activeEmail, activeRole, passwordUser?.branch, activePerms]);
+  }, [
+    demoActive,
+    tenantId,
+    isAuthenticated,
+    activeEmail,
+    activeRole,
+    passwordUser?.branch,
+    activePerms,
+  ]);
 
   // Subscribe to whole store updates via useSyncExternalStore (with SSR support)
   const currentDB = useSyncExternalStore(
@@ -4088,6 +4112,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         if (typeof prop === "string" && prop in target) {
           const key = prop as keyof DB;
           if (
+            !demoActive &&
             isAuthenticated &&
             isAuthorizedFirebaseUserForTenant(auth?.currentUser, tenantId) &&
             tenantId &&
@@ -4100,9 +4125,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
         return Reflect.get(target, prop);
       },
     });
-  }, [currentDB, isAuthenticated, tenantId]);
+  }, [demoActive, currentDB, isAuthenticated, tenantId]);
 
   useEffect(() => {
+    if (demoActive) {
+      setReady(true);
+      return;
+    }
+
     if (authLoading) {
       return;
     }
@@ -4202,8 +4232,78 @@ export function DataProvider({ children }: { children: ReactNode }) {
           ...prevAcademy,
           ...incoming,
           name: isExplicitReset ? "" : incomingName || prevAcademy.name || "",
-          currency: resolvedCurrency,
-          currencies: [resolvedCurrency],
+          academyId:
+            typeof incoming.academyId === "string" && incoming.academyId.trim()
+              ? incoming.academyId.trim()
+              : typeof raw.academyId === "string" && raw.academyId.trim()
+                ? raw.academyId.trim()
+                : tenantId,
+          planTier: normalizePlanTier(
+            incoming.planTier ??
+              raw.planTier ??
+              incoming.plan ??
+              prevAcademy.planTier ??
+              prevAcademy.plan,
+          ),
+          subscriptionStatus: normalizeSubscriptionStatus(
+            incoming.subscriptionStatus ?? raw.subscriptionStatus ?? prevAcademy.subscriptionStatus,
+          ),
+          trialEndsAt:
+            (incoming.trialEndsAt !== undefined
+              ? (incoming.trialEndsAt as TrialEndsAtValue)
+              : raw.trialEndsAt !== undefined
+                ? (raw.trialEndsAt as TrialEndsAtValue)
+                : prevAcademy.trialEndsAt) ?? null,
+          maxAthletes:
+            typeof incoming.maxAthletes === "number"
+              ? incoming.maxAthletes
+              : typeof raw.maxAthletes === "number"
+                ? raw.maxAthletes
+                : typeof incoming.playersLimit === "number"
+                  ? incoming.playersLimit
+                  : (prevAcademy.maxAthletes ?? prevAcademy.playersLimit ?? 400),
+          playersLimit:
+            typeof incoming.maxAthletes === "number"
+              ? incoming.maxAthletes
+              : typeof raw.maxAthletes === "number"
+                ? raw.maxAthletes
+                : typeof incoming.playersLimit === "number"
+                  ? incoming.playersLimit
+                  : (prevAcademy.playersLimit ?? prevAcademy.maxAthletes ?? 400),
+          maxBranches:
+            typeof incoming.maxBranches === "number"
+              ? incoming.maxBranches
+              : typeof raw.maxBranches === "number"
+                ? raw.maxBranches
+                : typeof incoming.branchesLimit === "number"
+                  ? incoming.branchesLimit
+                  : (prevAcademy.maxBranches ?? prevAcademy.branchesLimit ?? 10),
+          branchesLimit:
+            typeof incoming.maxBranches === "number"
+              ? incoming.maxBranches
+              : typeof raw.maxBranches === "number"
+                ? raw.maxBranches
+                : typeof incoming.branchesLimit === "number"
+                  ? incoming.branchesLimit
+                  : (prevAcademy.branchesLimit ?? prevAcademy.maxBranches ?? 10),
+          activeAthletesCount:
+            typeof incoming.activeAthletesCount === "number"
+              ? incoming.activeAthletesCount
+              : typeof raw.activeAthletesCount === "number"
+                ? raw.activeAthletesCount
+                : typeof incoming.playersUsed === "number"
+                  ? incoming.playersUsed
+                  : (prevAcademy.activeAthletesCount ?? prevAcademy.playersUsed ?? 0),
+          activeBranchesCount:
+            typeof incoming.activeBranchesCount === "number"
+              ? incoming.activeBranchesCount
+              : typeof raw.activeBranchesCount === "number"
+                ? raw.activeBranchesCount
+                : typeof incoming.branchesUsed === "number"
+                  ? incoming.branchesUsed
+                  : (prevAcademy.activeBranchesCount ?? prevAcademy.branchesUsed ?? 0),
+          currency: normalizeCurrency(resolvedCurrency),
+          currencies: [normalizeCurrency(resolvedCurrency)],
           features: normalizedFeatures,
           requireGameConfirmation: resolvedRequireGameConfirmation,
           autoConfirmGames: !resolvedRequireGameConfirmation,
@@ -4439,31 +4539,55 @@ export function DataProvider({ children }: { children: ReactNode }) {
       unsubscribes.forEach((fn) => fn());
       dbStore.unsubscribeAll();
     };
-  }, [tenantId, isAuthenticated, authLoading, authUid, passwordUser?.id]);
+  }, [demoActive, tenantId, isAuthenticated, authLoading, authUid, passwordUser?.id]);
+
+  const tenantSaas = useMemo(
+    () => resolveTenantLimits(db.academy, db.players?.length ?? 0, db.branches?.length ?? 0),
+    [db.academy, db.players?.length, db.branches?.length],
+  );
+  const isWorkspaceSuspended = tenantSaas.isSuspended;
+
+  const assertWorkspaceMutable = useCallback((): boolean => {
+    const liveLimits = resolveTenantLimits(dbStore.getSlice("academy") as Academy | undefined);
+    if (liveLimits.isSuspended && !isPlatformAdmin) {
+      toast.error(
+        "Workspace is suspended. Create, edit, and delete actions are disabled until your subscription is reactivated.",
+      );
+      return false;
+    }
+    return true;
+  }, [isPlatformAdmin]);
 
   const update = useCallback(
     (fn: (draft: DB) => DB) => {
+      if (!assertWorkspaceMutable()) return;
       const previousState = dbStore.getDB();
       const rawNextState = fn(previousState);
-      const activeEmail = (user?.email || passwordUser?.email || "").toLowerCase();
-      const canModifyPlayersLimit = activeEmail === "geogo3@gmail.com";
       let nextState =
-        !canModifyPlayersLimit &&
-        rawNextState.academy &&
-        previousState.academy &&
-        rawNextState.academy.playersLimit !== previousState.academy.playersLimit
+        !isPlatformAdmin && rawNextState.academy && previousState.academy
           ? {
               ...rawNextState,
               academy: {
                 ...rawNextState.academy,
+                academyId: previousState.academy.academyId,
+                plan: previousState.academy.plan,
+                planTier: previousState.academy.planTier,
+                subscriptionStatus: previousState.academy.subscriptionStatus,
+                trialEndsAt: previousState.academy.trialEndsAt,
+                maxAthletes: previousState.academy.maxAthletes,
+                maxBranches: previousState.academy.maxBranches,
+                activeAthletesCount: previousState.academy.activeAthletesCount,
+                activeBranchesCount: previousState.academy.activeBranchesCount,
                 playersLimit: previousState.academy.playersLimit,
+                branchesLimit: previousState.academy.branchesLimit,
               },
             }
           : rawNextState;
 
       if (nextState.academy && nextState.academy.currency) {
-        const cur = nextState.academy.currency;
+        const cur = normalizeCurrency(nextState.academy.currency);
         if (
+          nextState.academy.currency !== cur ||
           !Array.isArray(nextState.academy.currencies) ||
           nextState.academy.currencies.length !== 1 ||
           nextState.academy.currencies[0] !== cur
@@ -4472,6 +4596,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             ...nextState,
             academy: {
               ...nextState.academy,
+              currency: cur,
               currencies: [cur],
             },
           };
@@ -4507,7 +4632,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
           try {
             const hasAuth = await ensureAuthForWrite();
             if (!hasAuth && isE2EBypassEnabled()) return;
-            await syncToFirestore(tenantId, previousState, nextState);
+            await syncToFirestore(tenantId, previousState, nextState, {
+              allowProtectedFields: isPlatformAdmin,
+            });
           } catch (err: unknown) {
             console.error("Firestore sync error in update():", err);
             logSystemError({
@@ -4523,7 +4650,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         })();
       }
     },
-    [tenantId, user?.email, passwordUser?.email],
+    [tenantId, isPlatformAdmin, assertWorkspaceMutable],
   );
 
   const evaluateIdlePlayersForCompletedSessionRef = useRef<
@@ -4667,7 +4794,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             isIdleFollowUpAlert: true,
             targetRoles: ["super_admin", "branch_manager", "accountant", "technical_director"],
             targetBranchId: alertItem.player.branch || undefined,
-            actionUrl: `/players?playerId=${alertItem.player.id}`,
+            actionUrl: `/app/players?playerId=${alertItem.player.id}`,
             createdAt: new Date().toISOString(),
             readBy: [],
             dismissedBy: [],
@@ -4692,6 +4819,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const setEntity = useCallback(
     async <K extends CollectionKey>(collectionName: K, rawItem: DB[K][number]) => {
+      if (!assertWorkspaceMutable()) return;
       const item =
         collectionName === "branches"
           ? (capBranchSubArrays(
@@ -4707,6 +4835,31 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const prevItem = previousSlice.find((x) => x.id === (item as { id: string }).id) as
         SessionItem | undefined;
       const exists = Boolean(prevItem);
+
+      // Quota gates before creating a new athlete or branch
+      if (
+        !exists &&
+        !isPlatformAdmin &&
+        (collectionName === "players" || collectionName === "branches")
+      ) {
+        const liveAcademy = dbStore.getSlice("academy") as Academy | undefined;
+        const livePlayers = (dbStore.getSlice("players") as Array<{ id: string }>) || [];
+        const liveBranches = (dbStore.getSlice("branches") as Array<{ id: string }>) || [];
+        const limits = resolveTenantLimits(liveAcademy, livePlayers.length, liveBranches.length);
+        if (collectionName === "players" && limits.isAthleteQuotaReached) {
+          toast.error(
+            `Athlete quota reached (${limits.activeAthletesCount}/${limits.maxAthletes}). Upgrade your plan to add more athletes.`,
+          );
+          return;
+        }
+        if (collectionName === "branches" && limits.isBranchQuotaReached) {
+          toast.error(
+            `Branch quota reached (${limits.activeBranchesCount}/${limits.maxBranches}). Upgrade your plan to add more branches.`,
+          );
+          return;
+        }
+      }
+
       const updated = exists
         ? previousSlice.map((x) => (x.id === (item as { id: string }).id ? item : x))
         : [item, ...previousSlice];
@@ -4729,10 +4882,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
         ) {
           const countField = collectionName === "players" ? "playersCount" : "branchesCount";
           const usedField = collectionName === "players" ? "playersUsed" : "branchesUsed";
-          await atomicUpdateAcademy(tenantId, {
-            [countField]: updated.length,
-            [usedField]: updated.length,
-          }).catch((e) => {
+          await atomicUpdateAcademy(
+            tenantId,
+            {
+              [countField]: updated.length,
+              [usedField]: updated.length,
+            },
+            { allowProtectedFields: isPlatformAdmin },
+          ).catch((e) => {
             console.warn("Non-fatal academy count update notice:", e);
           });
         }
@@ -4752,11 +4909,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    [tenantId, evaluateIdlePlayersForCompletedSession],
+    [tenantId, evaluateIdlePlayersForCompletedSession, assertWorkspaceMutable, isPlatformAdmin],
   );
 
   const deleteEntity = useCallback(
     async <K extends CollectionKey>(collectionName: K, id: string) => {
+      if (!assertWorkspaceMutable()) return;
       // Capture previous slice snapshot before optimistic update
       const previousSlice = (dbStore.getSlice(collectionName) as Array<{ id: string }>) || [];
       const updated = previousSlice.filter((x) => x.id !== id);
@@ -4783,10 +4941,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
         ) {
           const countField = collectionName === "players" ? "playersCount" : "branchesCount";
           const usedField = collectionName === "players" ? "playersUsed" : "branchesUsed";
-          await atomicUpdateAcademy(tenantId, {
-            [countField]: updated.length,
-            [usedField]: updated.length,
-          }).catch((e) => {
+          await atomicUpdateAcademy(
+            tenantId,
+            {
+              [countField]: updated.length,
+              [usedField]: updated.length,
+            },
+            { allowProtectedFields: isPlatformAdmin },
+          ).catch((e) => {
             console.warn("Non-fatal academy count update notice:", e);
           });
         }
@@ -4806,7 +4968,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    [tenantId],
+    [tenantId, assertWorkspaceMutable, isPlatformAdmin],
   );
 
   const patchEntity = useCallback(
@@ -4815,6 +4977,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       id: string,
       partial: Partial<DB[K][number]>,
     ) => {
+      if (!assertWorkspaceMutable()) return;
       // Capture previous slice snapshot before optimistic update
       const previousSlice = (dbStore.getSlice(collectionName) as Array<{ id: string }>) || [];
       const prevItem = previousSlice.find((x) => x.id === id) as SessionItem | undefined;
@@ -4860,7 +5023,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    [tenantId, evaluateIdlePlayersForCompletedSession],
+    [tenantId, evaluateIdlePlayersForCompletedSession, assertWorkspaceMutable],
   );
 
   const runBranchArrayTransaction = useCallback(
@@ -4880,7 +5043,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         ({
           id: targetId,
           name: branchId || "Main Branch",
-          city: "Beirut",
+          city: "",
           address: "Main Facility Campus",
           manager: "Branch Manager",
           operatingHours: "08:00 - 23:00",
@@ -5126,7 +5289,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
                 type: "attendance",
                 targetRoles: ["branch_manager", "super_admin", "accountant"],
                 targetBranchId: matchedPlayer.branch || undefined,
-                actionUrl: `/players?playerId=${matchedPlayer.id}`,
+                actionUrl: `/app/players?playerId=${matchedPlayer.id}`,
                 createdAt: new Date().toISOString(),
                 readBy: [],
                 dismissedBy: [],
@@ -5440,7 +5603,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             type: "inventory",
             targetRoles: ["super_admin", "accountant", "branch_manager"],
             targetBranchId: matchedStock.branch || params.branch || undefined,
-            actionUrl: "/merchandise",
+            actionUrl: "/app/merchandise",
             createdAt: new Date().toISOString(),
             readBy: [],
             dismissedBy: [],
@@ -5879,7 +6042,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
               type: "billing",
               targetRoles: ["super_admin", "accountant", "branch_manager"],
               targetBranchId: branchFilter || undefined,
-              actionUrl: "/accounting",
+              actionUrl: "/app/accounting",
               createdAt: new Date().toISOString(),
               readBy: [],
             }).catch((e) => console.warn("Failed to dispatch billing notification:", e));
@@ -6044,7 +6207,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           type: "billing",
           targetRoles: ["super_admin", "accountant", "branch_manager"],
           targetBranchId: invoice.playerBranch || player?.branch || undefined,
-          actionUrl: "/accounting",
+          actionUrl: "/app/accounting",
           createdAt: new Date().toISOString(),
           readBy: [],
           dismissedBy: [],
@@ -6243,7 +6406,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         type: "billing",
         targetRoles: ["super_admin", "accountant", "branch_manager"],
         targetBranchId: primaryBranch || undefined,
-        actionUrl: "/accounting",
+        actionUrl: "/app/accounting",
         createdAt: new Date().toISOString(),
         readBy: [],
         dismissedBy: [],
@@ -6258,18 +6421,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const updateAcademy = useCallback(
     async (partial: Partial<Academy>) => {
+      if (!assertWorkspaceMutable()) return;
       const prevAcademy = (dbStore.getSlice("academy") as Academy) || db.academy;
-      const activeEmail = (user?.email || passwordUser?.email || "").toLowerCase();
-      const canModifyPlayersLimit = activeEmail === "geogo3@gmail.com";
 
-      const rawPartial: Partial<Academy> & Record<string, unknown> = { ...partial };
-      if (
-        !canModifyPlayersLimit &&
-        "playersLimit" in rawPartial &&
-        rawPartial.playersLimit !== prevAcademy.playersLimit
-      ) {
-        rawPartial.playersLimit = prevAcademy.playersLimit;
-      }
+      const rawPartial: Partial<Academy> & Record<string, unknown> = stripProtectedTenantFields(
+        { ...partial } as Record<string, unknown>,
+        isPlatformAdmin,
+      ) as Partial<Academy> & Record<string, unknown>;
 
       if ("features" in rawPartial) {
         if (Array.isArray(rawPartial.features)) {
@@ -6309,7 +6467,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
 
       if (rawPartial.currency && typeof rawPartial.currency === "string") {
-        rawPartial.currencies = [rawPartial.currency];
+        const normCurr = normalizeCurrency(rawPartial.currency);
+        rawPartial.currency = normCurr;
+        rawPartial.currencies = [normCurr];
       }
 
       const sanitizedPartial = cleanFirestoreData(rawPartial);
@@ -6331,6 +6491,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         ...sanitizedPartial,
       }) as Academy;
       if (updatedAcademy.currency) {
+        updatedAcademy.currency = normalizeCurrency(updatedAcademy.currency);
         updatedAcademy.currencies = [updatedAcademy.currency];
       }
       for (const field of rootOnlyFields) {
@@ -6343,7 +6504,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
       try {
         await ensureAuthForWrite();
-        await atomicUpdateAcademy(tenantId, updatedAcademy as unknown as Record<string, unknown>);
+        // Send only non-protected fields for tenant admins; platform admins may update protected billing fields.
+        const writePayload = stripProtectedTenantFields(
+          sanitizedPartial as Record<string, unknown>,
+          isPlatformAdmin,
+        );
+        await atomicUpdateAcademy(tenantId, writePayload, {
+          allowProtectedFields: isPlatformAdmin,
+        });
       } catch (err) {
         dbStore.setSlice("academy", prevAcademy);
         setDb((prev) => ({ ...prev, academy: prevAcademy }));
@@ -6353,12 +6521,25 @@ export function DataProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    [tenantId, db.academy, user?.email, passwordUser?.email],
+    [tenantId, db.academy, isPlatformAdmin, assertWorkspaceMutable],
   );
 
+  const resetDemoState = useCallback(() => {
+    const fresh = createInitialDemoState();
+    fresh.customRoles = defaultRoleDefinitions;
+    dbStore.setWholeDB(fresh);
+    for (const key of Object.keys(fresh) as (keyof DB)[]) {
+      dbStore.markHydrated(key);
+    }
+  }, []);
+
   const resetDemo = useCallback(() => {
+    if (demoActive) {
+      resetDemoState();
+      return;
+    }
     update(() => emptyDB());
-  }, [update]);
+  }, [demoActive, resetDemoState, update]);
 
   const clearData = useCallback(() => {
     update((curr) => ({
@@ -6370,8 +6551,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [update]);
 
   const loadDemo = useCallback(() => {
+    if (demoActive) {
+      resetDemoState();
+      return;
+    }
     update((curr) => ({ ...emptyDB(), academy: curr.academy, appearance: curr.appearance }));
-  }, [update]);
+  }, [demoActive, resetDemoState, update]);
 
   const resetWorkspaceData = useCallback(async () => {
     const blank = blankDB();
@@ -6385,23 +6570,43 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const preservedStorageLimit =
       typeof currentAcademy.storageLimit === "number" ? currentAcademy.storageLimit : 50;
 
+    const preservedPlanTier = currentAcademy.planTier || normalizePlanTier(preservedPlan);
+    const preservedStatus = currentAcademy.subscriptionStatus || "active";
+    const preservedTrialEndsAt = currentAcademy.trialEndsAt ?? null;
+    const preservedMaxAthletes =
+      typeof currentAcademy.maxAthletes === "number"
+        ? currentAcademy.maxAthletes
+        : preservedPlayersLimit;
+    const preservedMaxBranches =
+      typeof currentAcademy.maxBranches === "number"
+        ? currentAcademy.maxBranches
+        : preservedBranchesLimit;
+
     blank.academy = {
+      academyId: currentAcademy.academyId || tenantId,
       name: "",
       tagline: "",
       hq: "",
       url: "",
       plan: preservedPlan,
+      planTier: preservedPlanTier,
+      subscriptionStatus: preservedStatus,
+      trialEndsAt: preservedTrialEndsAt,
+      maxAthletes: preservedMaxAthletes,
+      maxBranches: preservedMaxBranches,
+      activeAthletesCount: 0,
+      activeBranchesCount: 0,
       renews: preservedRenews,
       playersLimit: preservedPlayersLimit,
       branchesLimit: preservedBranchesLimit,
       storageUsed: 0,
       storageLimit: preservedStorageLimit,
       sport: "Basketball",
-      currency: "USD",
-      currencies: ["USD"],
+      currency: currentAcademy.currency || "USD",
+      currencies: [currentAcademy.currency || "USD"],
       logo: null,
       supportPhone: "",
-      supportEmail: currentAcademy.supportEmail || "geogo3@gmail.com",
+      supportEmail: currentAcademy.supportEmail || "",
       softDeadline: 7,
       hardDeadline: 30,
       requireGameConfirmation: true,
@@ -6420,38 +6625,23 @@ export function DataProvider({ children }: { children: ReactNode }) {
         "whatsapp",
       ],
     };
-    blank.users = [
-      {
-        id: "super-admin-geogo3",
-        name: "Georges Khoury",
-        email: "geogo3@gmail.com",
-        role: "Super Admin",
-        branch: "All",
-        branchScope: "All branches",
-        active: true,
-        method: "Google",
-      },
-      {
-        id: "super-admin-jesschakh",
-        name: "Jess Chakh",
-        email: "jess.chakh22@gmail.com",
-        role: "Super Admin",
-        branch: "All",
-        branchScope: "All branches",
-        active: true,
-        method: "Google",
-      },
-      {
-        id: "super-admin-piakerbej",
-        name: "Pia Kerbej",
-        email: "piakerbej@gmail.com",
-        role: "Academy Manager",
-        branch: "All",
-        branchScope: "All branches",
-        active: true,
-        method: "Google",
-      },
-    ];
+    const activeResetEmail = (user?.email || passwordUser?.email || "").trim().toLowerCase();
+    const activeResetUid = user?.uid || passwordUser?.id || "";
+    blank.users = activeResetEmail
+      ? [
+          {
+            id: activeResetUid || `super-admin-${activeResetEmail.replace(/[^a-zA-Z0-9]/g, "")}`,
+            authUid: activeResetUid || undefined,
+            name: user?.displayName || passwordUser?.name || activeResetEmail.split("@")[0],
+            email: activeResetEmail,
+            role: "Super Admin",
+            branch: "All",
+            branchScope: "All branches",
+            active: true,
+            method: passwordUser?.method || "Google",
+          },
+        ]
+      : [];
 
     const collectionsToWipe = [
       "players",
@@ -6690,14 +6880,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           for (const email of effectiveSuperAdminWhitelist) {
             const sanitizedId = `super-admin-${email.replace(/[^a-zA-Z0-9]/g, "")}`;
             const ref = doc(firestore, "tenants", tenantId, "users", sanitizedId);
-            const displayName =
-              email === "geogo3@gmail.com"
-                ? "Georges Khoury"
-                : email === "piakerbej@gmail.com" || email === "piakerbaje@gmail.com"
-                  ? "Pia Kerbej"
-                  : email === "jess.chakh22@gmail.com"
-                    ? "Jess Chakh"
-                    : email.split("@")[0];
+            const displayName = email.split("@")[0] || "Super Admin";
             batch.set(
               ref,
               {
@@ -6873,20 +7056,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const triggerServerBillingCron = useCallback(
     async (monthIndex?: number, year?: number) => {
-      try {
-        const { httpsCallable } = await import("firebase/functions");
-        const callBilling = httpsCallable(functions, "runBillingCronManual");
-        const res = await callBilling({
-          tenantId,
-          monthIndex,
-          year,
-        });
-        return res.data;
-      } catch (e) {
-        console.warn(
-          "Server callable unavailable or errored, executing local atomic batch fallback:",
-          e,
-        );
+      const runLocal = async () => {
         const monthNames = [
           "January",
           "February",
@@ -6907,9 +7077,30 @@ export function DataProvider({ children }: { children: ReactNode }) {
             : new Date().toLocaleString("en-US", { month: "long" });
         const targetYear = year || new Date().getFullYear();
         return await generateMonthlyInvoices(targetMonth, targetYear);
+      };
+
+      if (demoActive) {
+        return await runLocal();
+      }
+
+      try {
+        const { httpsCallable } = await import("firebase/functions");
+        const callBilling = httpsCallable(functions, "runBillingCronManual");
+        const res = await callBilling({
+          tenantId,
+          monthIndex,
+          year,
+        });
+        return res.data;
+      } catch (e) {
+        console.warn(
+          "Server callable unavailable or errored, executing local atomic batch fallback:",
+          e,
+        );
+        return await runLocal();
       }
     },
-    [tenantId, generateMonthlyInvoices],
+    [demoActive, tenantId, generateMonthlyInvoices],
   );
 
   const dispatchNotification = useCallback(
@@ -7861,7 +8052,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           targetPlayerId: p.id,
           targetPlayerName: p.name,
           isIdleFollowUpAlert: true,
-          link: "/crm",
+          link: "/app/crm",
         });
 
         churnedCount += 1;
@@ -7988,6 +8179,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       db,
       ready,
       tenantId,
+      isWorkspaceSuspended,
+      tenantSaas,
       ensureCollection,
       update,
       setEntity,
@@ -8015,6 +8208,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       runBranchArrayTransaction,
       cascadeBranchAndCourtRename,
       resetDemo,
+      resetDemoState,
       clearData,
       loadDemo,
       resetWorkspaceData,
@@ -8023,6 +8217,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       db,
       ready,
       tenantId,
+      isWorkspaceSuspended,
+      tenantSaas,
       ensureCollection,
       update,
       setEntity,
@@ -8050,6 +8246,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       runCrmAutoChurnCheck,
       setPlayerIdleForRenewal,
       resetDemo,
+      resetDemoState,
       clearData,
       loadDemo,
       resetWorkspaceData,
@@ -8103,11 +8300,11 @@ export function useTenantUser(): (UserAccount & { id: string }) | null {
   const actionsCtx = useContext(DataActionsCtx);
   const fullCtx = useContext(DataCtx);
   const ready = actionsCtx?.ready ?? fullCtx?.ready ?? false;
-  const tenantId = actionsCtx?.tenantId ?? fullCtx?.tenantId ?? (getTenantSlug() || "donbosco");
-  const { user, passwordUser } = useAuth();
+  const { user, passwordUser, tenantId: authTenantId, isPlatformAdmin } = useAuth();
+  const tenantId = actionsCtx?.tenantId ?? fullCtx?.tenantId ?? authTenantId ?? getTenantSlug();
 
   useEffect(() => {
-    if (tenantId && ((user && !user.isAnonymous) || passwordUser || user)) {
+    if (tenantId && ((user && !user.isAnonymous) || passwordUser)) {
       ensureCollectionSubscribed("users", tenantId);
       ensureCollectionSubscribed("coaches", tenantId);
     }
@@ -8125,25 +8322,20 @@ export function useTenantUser(): (UserAccount & { id: string }) | null {
   );
 
   const resolvedTenantUser = useMemo(() => {
-    const liveAcademy = dbStore.getSlice("academy");
-    const customWhitelist = liveAcademy?.protectedSuperAdminEmails;
-
-    if (tenantId === "rba-demo" && passwordUser) {
+    if (isDemoMode() && passwordUser) {
       return {
         ...passwordUser,
-        id: passwordUser.id || "rba-demo-user",
-        role: normalizeUiRole(passwordUser.role),
-        branch: passwordUser.branch || "All",
-        branchScope: passwordUser.branchScope || "All branches",
-        active: true,
+        id: passwordUser.id || "demo-user-admin",
       };
     }
+    const liveAcademy = dbStore.getSlice("academy");
+    const customWhitelist = liveAcademy?.protectedSuperAdminEmails;
 
     if (passwordUser) {
       const pEmail = (passwordUser.email || "").toLowerCase();
       const pUname = (passwordUser.username || "").toLowerCase();
-      const isMasterOwner = pEmail === "geogo3@gmail.com";
-      const isSuperAdminEmail = isProtectedSuperAdminEmail(pEmail, customWhitelist);
+      const isSuperAdminEmail =
+        isPlatformAdmin || isProtectedSuperAdminEmail(pEmail, customWhitelist);
       const pMatch = users.find(
         (u) =>
           (u.id && u.id === passwordUser.id) ||
@@ -8173,11 +8365,7 @@ export function useTenantUser(): (UserAccount & { id: string }) | null {
       ) {
         return null;
       }
-      const finalName =
-        user?.displayName ||
-        (isMasterOwner && (passwordUser.name === "Georges Matta" || !passwordUser.name)
-          ? "Georges Khoury"
-          : coachMatch?.name || passwordUser.name);
+      const finalName = user?.displayName || coachMatch?.name || passwordUser.name;
       return {
         ...passwordUser,
         ...(pMatch
@@ -8224,21 +8412,13 @@ export function useTenantUser(): (UserAccount & { id: string }) | null {
         )
       : undefined;
 
-    const isSuperAdminEmail = isProtectedSuperAdminEmail(realEmail, customWhitelist);
+    const isSuperAdminEmail =
+      isPlatformAdmin || isProtectedSuperAdminEmail(realEmail, customWhitelist);
 
     const realName =
       user.displayName ||
-      (realEmail === "geogo3@gmail.com"
-        ? "Georges Khoury"
-        : realEmail === "piakerbej@gmail.com" || realEmail === "piakerbaje@gmail.com"
-          ? "Pia Kerbej"
-          : realEmail === "jess.chakh22@gmail.com"
-            ? "Jess Chakh"
-            : coachMatch?.name
-              ? coachMatch.name
-              : realEmail
-                ? realEmail.split("@")[0]
-                : "Super Admin");
+      coachMatch?.name ||
+      (realEmail ? realEmail.split("@")[0] : "Academy User");
 
     if (match) {
       if (match.active === false) {
@@ -8246,11 +8426,7 @@ export function useTenantUser(): (UserAccount & { id: string }) | null {
       }
       return {
         ...match,
-        name:
-          user.displayName ||
-          (realEmail === "geogo3@gmail.com" && (match.name === "Georges Matta" || !match.name)
-            ? "Georges Khoury"
-            : match.name),
+        name: user.displayName || match.name || realName,
         role:
           isSuperAdminEmail || isSuperAdminRoleOrEmail(match.role, realEmail)
             ? "Super Admin"
@@ -8291,7 +8467,7 @@ export function useTenantUser(): (UserAccount & { id: string }) | null {
       active: true,
       method: "Google" as const,
     };
-  }, [passwordUser, user, users, coaches, ready]);
+  }, [passwordUser, user, isPlatformAdmin, users, coaches, ready]);
 
   // Automatically bootstrap/upsert users/{uid} with role: "SUPER_ADMIN" whenever UI role resolves to Super Admin
   const bootstrappedSuperAdminUidRef = useRef<string | null>(null);
@@ -8437,9 +8613,9 @@ export function useDBSelector<T>(
  * E.g., useSubscribedCollections(["players", "teams"]) in /players.
  */
 export function useSubscribedCollections(keys: (keyof DB)[]) {
-  const tenantId = getTenantSlug() || "donbosco";
-  const { user, passwordUser } = useAuth();
-  const isAuthenticated = Boolean((user && !user.isAnonymous) || passwordUser || user);
+  const { user, passwordUser, tenantId: authTenantId } = useAuth();
+  const tenantId = authTenantId || getTenantSlug();
+  const isAuthenticated = Boolean(tenantId && ((user && !user.isAnonymous) || passwordUser));
 
   useEffect(() => {
     if (!isAuthenticated || !tenantId) return;
@@ -8457,9 +8633,9 @@ export const useCollectionsPreload = useSubscribedCollections;
  * integrating Firestore real-time listeners with React Query's cache.
  */
 export function useCollectionQuery<K extends keyof DB>(key: K) {
-  const tenantId = getTenantSlug() || "donbosco";
-  const { user, passwordUser } = useAuth();
-  const isAuthenticated = Boolean((user && !user.isAnonymous) || passwordUser || user);
+  const { user, passwordUser, tenantId: authTenantId } = useAuth();
+  const tenantId = authTenantId || getTenantSlug();
+  const isAuthenticated = Boolean(tenantId && ((user && !user.isAnonymous) || passwordUser));
 
   useEffect(() => {
     if (isAuthenticated && tenantId) {
@@ -8490,15 +8666,14 @@ export function useModulePermissions(moduleKey: string): {
     getCustomRolesSliceSnapshot,
   );
   const currentUser = useTenantUser();
-  const { user, passwordUser } = useAuth();
+  const { isPlatformAdmin } = useAuth();
 
   return useMemo(() => {
-    const email = (currentUser?.email || user?.email || passwordUser?.email || "").toLowerCase();
     const roleName = currentUser?.role || "";
     const roleLower = roleName.toLowerCase();
 
     if (
-      email === "geogo3@gmail.com" ||
+      isPlatformAdmin ||
       roleName === "Super Admin" ||
       roleName === "Academy Manager" ||
       roleName === "Admin" ||
@@ -8536,7 +8711,7 @@ export function useModulePermissions(moduleKey: string): {
       write: canWrite,
       delete: canDelete,
     };
-  }, [currentUser, user?.email, passwordUser?.email, customRoles, moduleKey]);
+  }, [currentUser, isPlatformAdmin, customRoles, moduleKey]);
 }
 
 export const uid = (prefix: string) =>

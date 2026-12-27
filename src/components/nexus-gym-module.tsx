@@ -3423,7 +3423,7 @@ export const NexusGymModule: React.FC<NexusGymModuleProps> = ({
               <Input
                 value={clientForm.phone}
                 onChange={(e) => setClientForm((f) => ({ ...f, phone: e.target.value }))}
-                placeholder="+961 70 123 456"
+                placeholder="+1 (555) 123-4567"
               />
             </Field>
 
@@ -3470,7 +3470,7 @@ export const NexusGymModule: React.FC<NexusGymModuleProps> = ({
                   onChange={(e) =>
                     setClientForm((f) => ({ ...f, emergencyContactPhone: e.target.value }))
                   }
-                  placeholder="+961 ..."
+                  placeholder="+1 (555) ..."
                 />
               </Field>
               <Field label="Relation">
@@ -3655,7 +3655,7 @@ export const NexusGymModule: React.FC<NexusGymModuleProps> = ({
               <Input
                 value={coachForm.phone}
                 onChange={(e) => setCoachForm((f) => ({ ...f, phone: e.target.value }))}
-                placeholder="+961 71 000 111"
+                placeholder="+1 (555) 000-0000"
               />
             </Field>
 

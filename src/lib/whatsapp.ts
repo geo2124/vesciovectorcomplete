@@ -318,39 +318,14 @@ export function formatSessionNoticeForWhatsApp(
 }
 
 /**
- * Normalizes Lebanese and international phone numbers to E.164 digits (without '+')
+ * Normalizes international phone numbers to E.164 digits (without '+')
  * for direct WhatsApp wa.me links.
  */
 export function formatWhatsAppPhone(raw?: string): string {
   if (!raw) return "";
   const rawDigits = String(raw).replace(/\D/g, "");
   if (!rawDigits) return "";
-  const digits = rawDigits.startsWith("00") ? rawDigits.slice(2) : rawDigits;
-
-  // Lebanese 8-digit local numbers starting with "0" (e.g. "03123456", "01...", "04...", "09...")
-  if (digits.length === 8 && digits.startsWith("0")) {
-    return "961" + digits.slice(1);
-  }
-
-  // Lebanese 7-digit mobile numbers starting with "3" (e.g. "3123456")
-  if (digits.length === 7 && digits.startsWith("3")) {
-    return "961" + digits;
-  }
-
-  // Lebanese 8-digit mobile numbers starting with 70, 71, 76, 78, 79, 81
-  if (
-    digits.length === 8 &&
-    (digits.startsWith("70") ||
-      digits.startsWith("71") ||
-      digits.startsWith("76") ||
-      digits.startsWith("78") ||
-      digits.startsWith("79") ||
-      digits.startsWith("81"))
-  ) {
-    return "961" + digits;
-  }
-
-  return digits;
+  return rawDigits.startsWith("00") ? rawDigits.slice(2) : rawDigits;
 }
 
 /**

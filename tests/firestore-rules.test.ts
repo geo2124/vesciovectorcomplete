@@ -432,7 +432,6 @@ describe("Firestore Security Rules Multi-Tenant & RBAC Verification", () => {
         role: "Super Admin",
       }),
     );
-    await assertFails(getDoc(doc(anonDb, "platformClients", "client-1")));
     await assertFails(getDoc(doc(anonDb, "master_console", "config")));
     await assertFails(getDoc(doc(anonDb, "academies", TENANT_A)));
   });

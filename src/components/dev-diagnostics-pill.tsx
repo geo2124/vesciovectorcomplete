@@ -33,7 +33,7 @@ export function DevDiagnosticsPill() {
     };
   }, []);
 
-  if (!mounted) {
+  if (!import.meta.env.DEV || !mounted) {
     return null;
   }
 
@@ -50,7 +50,11 @@ export function DevDiagnosticsPill() {
         userEmail: authCtx?.user?.email || targetEntries[0]?.userState.userEmail || "anonymous",
         userRole: authCtx?.userRole || targetEntries[0]?.userState.userRole || "SUPER_ADMIN",
         branchId: authCtx?.userBranch || targetEntries[0]?.userState.branchId || "All",
-        tenantId: getTenantSlug() || targetEntries[0]?.userState.tenantId || "donbosco",
+        tenantId:
+          authCtx?.tenantId ||
+          getTenantSlug() ||
+          targetEntries[0]?.userState.tenantId ||
+          "unassigned",
         route: currentRoute,
       },
       diagnosticsCount: targetEntries.length,
@@ -84,10 +88,10 @@ export function DevDiagnosticsPill() {
     const currentRoute =
       typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/";
     triggerSentryVerificationError({
-      userEmail: authCtx?.user?.email || "geogo3@gmail.com",
+      userEmail: authCtx?.user?.email || "anonymous",
       userRole: authCtx?.userRole || "super_admin",
       branchId: authCtx?.userBranch || "All",
-      tenantId: getTenantSlug() || "donbosco",
+      tenantId: authCtx?.tenantId || getTenantSlug() || "unassigned",
       route: currentRoute,
     });
     setSentTest(true);

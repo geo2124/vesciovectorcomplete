@@ -1,8 +1,5 @@
 import * as Sentry from "@sentry/react";
 
-export const DEFAULT_SENTRY_DSN =
-  "https://7ac7f3ac501a6246f9904af68a63bcfb@o4512449553956864.ingest.us.sentry.io/4512449922138112";
-
 export const APP_DIAGNOSTICS_EVENT = "vv-app-diagnostics-update";
 export const MAX_APP_DIAGNOSTICS = 10;
 
@@ -31,8 +28,13 @@ declare global {
 }
 
 let sentryInitialized = false;
+let sentryEnabled = false;
 let lastCapturedSignature = "";
 let lastCapturedTimestamp = 0;
+
+export function isSentryEnabled(): boolean {
+  return sentryEnabled;
+}
 
 export function cleanupStaleServiceWorkersInPreview(): void {
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
@@ -76,9 +78,19 @@ export function initSentryMonitoring(): void {
   if (sentryInitialized) return;
   sentryInitialized = true;
 
+  const dsn =
+    typeof import.meta.env.VITE_SENTRY_DSN === "string"
+      ? import.meta.env.VITE_SENTRY_DSN.trim()
+      : "";
+
+  if (!dsn) {
+    sentryEnabled = false;
+    return;
+  }
+
   try {
     Sentry.init({
-      dsn: import.meta.env.VITE_SENTRY_DSN || DEFAULT_SENTRY_DSN,
+      dsn,
       ignoreErrors: [
         /Failed to update a ServiceWorker/i,
         /Failed to register a ServiceWorker/i,
@@ -95,7 +107,9 @@ export function initSentryMonitoring(): void {
       replaysSessionSampleRate: 0.0,
       replaysOnErrorSampleRate: 1.0,
     });
+    sentryEnabled = true;
   } catch {
+    sentryEnabled = false;
     /* Fail-safe so Sentry init never blocks application boot */
   }
 }
@@ -112,7 +126,7 @@ export function setSentryUserContext(context: {
   branchId?: string;
   tenantId?: string;
 }): void {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || !sentryEnabled) return;
   try {
     Sentry.setUser(
       context.userEmail
@@ -125,7 +139,7 @@ export function setSentryUserContext(context: {
     Sentry.setTags({
       userRole: context.userRole || "Unknown Role",
       branchId: context.branchId || "All",
-      tenantId: context.tenantId || "donbosco",
+      tenantId: context.tenantId || "unassigned",
     });
   } catch {
     /* Ignore Sentry context errors */
@@ -200,7 +214,7 @@ export function recordDiagnosticAndCaptureSentry(
     userEmail: context.userEmail || "anonymous",
     userRole: context.userRole || "Unknown Role",
     branchId: context.branchId || "All",
-    tenantId: context.tenantId || "donbosco",
+    tenantId: context.tenantId || "unassigned",
     route: context.route || `${window.location.pathname}${window.location.search}`,
   };
 
@@ -216,20 +230,22 @@ export function recordDiagnosticAndCaptureSentry(
     timestamp: new Date(nowMs).toISOString(),
   };
 
-  try {
-    Sentry.captureException(errorObj, {
-      extra: {
-        ...context,
-        userRole: userState.userRole,
-        branchId: userState.branchId,
-        userEmail: userState.userEmail,
-        tenantId: userState.tenantId,
-        route: userState.route,
-        timestamp: entry.timestamp,
-      },
-    });
-  } catch {
-    /* Never fail if Sentry capture throws */
+  if (sentryEnabled) {
+    try {
+      Sentry.captureException(errorObj, {
+        extra: {
+          ...context,
+          userRole: userState.userRole,
+          branchId: userState.branchId,
+          userEmail: userState.userEmail,
+          tenantId: userState.tenantId,
+          route: userState.route,
+          timestamp: entry.timestamp,
+        },
+      });
+    } catch {
+      /* Never fail if Sentry capture throws */
+    }
   }
 
   const existing = Array.isArray(window.__APP_DIAGNOSTICS__) ? window.__APP_DIAGNOSTICS__ : [];
